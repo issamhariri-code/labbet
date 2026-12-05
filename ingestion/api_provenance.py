@@ -13,11 +13,14 @@ import re
 from api_availability import (DailyRequest, availability_from_json, availability_to_json,
     plan_daily_request, require_available, validate_available_result, validate_source_availability)
 from api_contracts import ApiFailure, DailyContract, SessionAvailability, SourceAvailability, decode_json
+from api_twelve_query import ADAPTER_ID as TWELVE_ID, TwelveQuery
 
 
 MAX_MANIFEST_BYTES = 4 * 1048576
 MAX_REQUEST_BYTES = 262144
 _CONTRACT_FIELDS = frozenset(field.name for field in fields(DailyContract))
+# Historical formats outlive runtime registrations. Each codec whitelists every stored wire field.
+_QUERY_CODECS = {(TWELVE_ID, 1): TwelveQuery, (TWELVE_ID, 2): TwelveQuery}
 
 
 def _canonical(value):
@@ -75,6 +78,7 @@ class RequestProvenance:
     availability: SourceAvailability
     request: DailyRequest
     profile_config_hash: str
+    provider_query: TwelveQuery | None = None
 
     def __post_init__(self):
         if (type(self.contract) is not DailyContract or type(self.availability) is not SourceAvailability
@@ -91,6 +95,10 @@ class RequestProvenance:
         for day, close in self.contract.sessions:
             SessionAvailability(day, close)  # Reject nonexistent local closes; retain original offset.
         require_available(self.availability, self.request.sessions, self.request.reference_time)
+        if self.provider_query is not None:
+            if type(self.provider_query) not in _QUERY_CODECS.values():
+                raise ApiFailure("invalid_request_binding")
+            self.provider_query.validate(self.contract, self.availability, self.request)
         if (len(self.manifest_document.encode()) > MAX_MANIFEST_BYTES
                 or len(self.request_document.encode()) > MAX_REQUEST_BYTES):
             raise ApiFailure("provenance_size")
@@ -106,11 +114,13 @@ class RequestProvenance:
 
     @property
     def request_document(self):
+        request = {"reference_time": self.request.reference_time.isoformat(timespec="microseconds"),
+                   "contract_fingerprint": self.request.contract_fingerprint,
+                   "sessions": [day.isoformat() for day in self.request.sessions]}
+        if self.provider_query is not None:
+            request["provider_query"] = self.provider_query.to_json()
         return _canonical({"version": 1, "manifest_hash": self.manifest_hash,
-            "profile_config_hash": self.profile_config_hash,
-            "request": {"reference_time": self.request.reference_time.isoformat(timespec="microseconds"),
-                        "contract_fingerprint": self.request.contract_fingerprint,
-                        "sessions": [day.isoformat() for day in self.request.sessions]}})
+                           "profile_config_hash": self.profile_config_hash, "request": request})
 
     @property
     def fingerprint(self):
@@ -118,7 +128,10 @@ class RequestProvenance:
 
     @property
     def config_version(self):
-        return _digest(self.profile_config_hash + self.contract.fingerprint + self.availability.fingerprint)
+        identity = self.profile_config_hash + self.contract.fingerprint + self.availability.fingerprint
+        if self.provider_query is not None:
+            identity += _digest(_canonical(self.provider_query.config_identity))
+        return _digest(identity)
 
     def to_json(self):
         return {"version": 1, "manifest": json.loads(self.manifest_document),
@@ -139,14 +152,25 @@ def provenance_from_json(value):
             raise ApiFailure("invalid_provenance")
         request = record["request"]
         if (type(request) is not dict
-                or set(request) != {"reference_time", "contract_fingerprint", "sessions"}
+                or set(request) - {"provider_query"} != {"reference_time", "contract_fingerprint", "sessions"}
                 or type(request["reference_time"]) is not str or type(request["sessions"]) is not list
                 or not 1 <= len(request["sessions"]) <= 10000):
             raise ApiFailure("invalid_provenance")
         context = DailyRequest(datetime.fromisoformat(request["reference_time"]),
             request["contract_fingerprint"], tuple(_date(day) for day in request["sessions"]))
-        result = RequestProvenance(_contract_from_json(manifest["contract"]),
-            availability_from_json(manifest["availability"]), context, record["profile_config_hash"])
+        contract = _contract_from_json(manifest["contract"])
+        query = None
+        if "provider_query" in request:
+            raw = request["provider_query"]
+            if (type(raw) is not dict or type(raw.get("adapter")) is not str
+                    or type(raw.get("version")) is not int):
+                raise ApiFailure("invalid_request_binding")
+            codec = _QUERY_CODECS.get((raw["adapter"], raw["version"]))
+            if codec is None:
+                raise ApiFailure("invalid_request_binding")
+            query = codec.from_json(raw, contract, context)
+        result = RequestProvenance(contract, availability_from_json(manifest["availability"]),
+                                   context, record["profile_config_hash"], query)
         if record["manifest_hash"] != result.manifest_hash:
             raise ApiFailure("provenance_integrity")
         return result
