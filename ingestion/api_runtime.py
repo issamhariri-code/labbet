@@ -1,5 +1,6 @@
 """Load a reviewed, secret-free registry. Real keys are read only at runtime."""
 from datetime import date, datetime, timezone
+from dataclasses import replace
 import math
 import os
 from pathlib import Path
@@ -12,7 +13,20 @@ from api_profiles import CredentialStore, ProfileError, SourceProfile, quota_lim
 from api_state import StateStore
 
 
-def load_runtime(symbol, environ=None, *, source_id=None):
+def _sessions(value):
+    return tuple((date.fromisoformat(day), datetime.fromisoformat(close)) for day, close in value)
+
+
+def _shared_calendar(value):
+    fields = {"exchange", "timezone", "calendar_version", "calendar_valid_from", "calendar_valid_until", "sessions"}
+    if type(value) is not dict or set(value) != fields or type(value["sessions"]) is not list:
+        raise ApiFailure("invalid_publication_calendar")
+    return dict(value, calendar_valid_from=date.fromisoformat(value["calendar_valid_from"]),
+                calendar_valid_until=date.fromisoformat(value["calendar_valid_until"]),
+                sessions=_sessions(value["sessions"]))
+
+
+def load_runtime(symbol, environ=None, *, source_id=None, expected_state_path=None):
     if source_id is not None and not identifier(source_id):
         raise ApiFailure("invalid_source_id")
     environ = os.environ if environ is None else environ
@@ -26,12 +40,20 @@ def load_runtime(symbol, environ=None, *, source_id=None):
             raise ApiFailure("configuration_schema")
         if data["environment"] != "production" or not isinstance(data["sources"], list) or not 1 <= len(data["sources"]) <= 16:
             raise ApiFailure("configuration_schema")
+        if expected_state_path is not None and data["state_path"] != os.fspath(expected_state_path):
+            raise ApiFailure("state_path_mismatch")
         matches = []
         names = set()
         for entry in data["sources"]:
-            if type(entry) is not dict or set(entry) != {"adapter", "profile", "fetch_policy", "instruments"}:
+            if (type(entry) is not dict or set(entry) - {"publication_calendar"} !=
+                    {"adapter", "profile", "fetch_policy", "instruments"}):
                 raise ApiFailure("configuration_schema")
             spec = daily_adapter_spec(entry["adapter"])
+            shared = None
+            if spec.binding_type is not None:
+                shared = _shared_calendar(entry.get("publication_calendar"))
+            elif "publication_calendar" in entry:
+                raise ApiFailure("configuration_schema")
             if (type(entry["profile"]) is not dict or type(entry["fetch_policy"]) is not dict
                     or type(entry["instruments"]) is not list):
                 raise ApiFailure("configuration_schema")
@@ -62,20 +84,29 @@ def load_runtime(symbol, environ=None, *, source_id=None):
                     raise ApiFailure("configuration_schema")
                 selected = raw.get("symbol") == symbol and (
                     source_id is None or profile.source_id == source_id)
-                if (not selected and profile.availability_rule_version is None
+                if (not selected and shared is None and profile.availability_rule_version is None
                         and "availability" not in raw):
                     continue
                 values = dict(raw)
                 raw_availability = values.pop("availability", None)
+                listing = values.pop("listing", None)
+                if (shared is None and "listing" in raw) or (shared is not None and "availability" in raw):
+                    raise ApiFailure("configuration_schema")
                 for field in ("calendar_valid_from", "calendar_valid_until"):
                     values[field] = date.fromisoformat(values[field])
-                values["sessions"] = tuple((date.fromisoformat(day), datetime.fromisoformat(close))
-                                            for day, close in values["sessions"])
+                if "sessions" in values or shared is None:
+                    values["sessions"] = _sessions(values["sessions"])
+                else:
+                    values["sessions"] = tuple((day, close) for day, close in shared["sessions"]
+                        if values["calendar_valid_from"] <= day <= values["calendar_valid_until"])
                 values["accepted_timezones"] = tuple(values.get("accepted_timezones", ()))
                 contract = DailyContract(**values)
                 resolve_daily_adapter(profile, contract)
                 availability = None
-                if profile.availability_rule_version is not None:
+                binding = None
+                if shared is not None:
+                    binding = spec.binding_type.from_config(profile.source_id, listing, contract, replace(contract, **shared))
+                elif profile.availability_rule_version is not None:
                     if raw_availability is None:
                         raise ApiFailure("availability_required")
                     availability = availability_from_json(raw_availability)
@@ -84,13 +115,13 @@ def load_runtime(symbol, environ=None, *, source_id=None):
                 elif "availability" in raw:
                     raise ApiFailure("availability_not_enabled")
                 if selected:
-                    matches.append((profile, contract, FetchPolicy(**entry["fetch_policy"]), availability))
+                    matches.append((profile, contract, FetchPolicy(**entry["fetch_policy"]), availability, binding))
         if len(matches) != 1:
             raise ApiFailure("unknown_or_ambiguous_instrument")
         path = Path(data["state_path"])
         if not path.is_absolute() or not path.parent.is_dir():
             raise ApiFailure("state_path_required")
-        profile, contract, policy, availability = matches[0]
+        profile, contract, policy, availability, binding = matches[0]
         profile.assert_ready(expected_environment="production")
         state = StateStore(path)
         credentials = CredentialStore(state)
@@ -100,6 +131,8 @@ def load_runtime(symbol, environ=None, *, source_id=None):
             credentials.close()
             state.close()
             raise
+        if binding is not None:
+            return ApiClient(state, credentials, policy=policy, instrument_bindings=(binding,)), profile, contract
         if availability is None:
             return ApiClient(state, credentials, policy=policy), profile, contract
         return ApiClient(state, credentials, policy=policy, availabilities=(availability,)), profile, contract
