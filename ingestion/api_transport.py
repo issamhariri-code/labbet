@@ -201,6 +201,10 @@ def _read_response(response, max_bytes):
         safe_headers["content-length"] = str(declared)
     if retry is not None:
         safe_headers["retry-after"] = retry
+    for name in ("api-credits-used", "api-credits-left"):
+        values = [v for k, v in fields if k.lower() == name]
+        if len(values) == 1 and len(values[0]) <= 10 and values[0].isascii() and values[0].isdecimal():
+            safe_headers[name] = values[0]
     return TransportResponse(status, safe_headers, body)
 
 
