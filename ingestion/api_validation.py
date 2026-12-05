@@ -1,9 +1,11 @@
 """Original validated OHLCV rules shared by API ingestion and regression tests."""
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from api_price_precision import price_precision
 
 
-def prepare_rows(symbol, prices):
+def prepare_rows(symbol, prices, *, schema_version=None):
+    precision = price_precision(schema_version)
     required_fields = {
         "1. open": "öppningspris",
         "2. high": "högsta pris",
@@ -68,13 +70,14 @@ def prepare_rows(symbol, prices):
                     f"{symbol} {trade_date}: {name} måste vara större än noll"
                 )
 
-            if price > Decimal("999999999999.999999"):
+            if price > precision.maximum:
                 raise ValueError(
                     f"{symbol} {trade_date}: {name} överskrider databasens prisgräns"
                 )
-            if price != price.quantize(Decimal("0.000001")):
+            if price != price.quantize(precision.unit):
+                places = "sex" if precision.scale == 6 else "elva"
                 raise ValueError(
-                    f"{symbol} {trade_date}: {name}: kan inte lagras exakt med sex decimaler"
+                    f"{symbol} {trade_date}: {name}: kan inte lagras exakt med {places} decimaler"
                 )
 
         if high_price < low_price:
