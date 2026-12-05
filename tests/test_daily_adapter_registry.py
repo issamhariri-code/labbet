@@ -54,7 +54,7 @@ class DailyAdapterRegistryTests(unittest.TestCase):
     def tearDown(self):
         self.assertIs(api_adapters._DAILY_ADAPTERS, self.original_registry)
         self.assertEqual(tuple(api_adapters._DAILY_ADAPTERS.items()), self.original_items)
-        self.assertEqual(tuple(api_adapters._DAILY_ADAPTERS), (ALPHA,))
+        self.assertEqual(tuple(api_adapters._DAILY_ADAPTERS), (ALPHA, "twelve-us-equity-eod-v1"))
 
     def reject(self, value):
         before = pickle.dumps(value)
