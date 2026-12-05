@@ -18,7 +18,8 @@ def run(symbol, *, source_id=None):
         batch = fetch_daily_prices(symbol)
     else:
         batch = fetch_daily_prices(symbol, source_id=source_id)
-    rows = prepare_rows(symbol, batch.prices)
+    schema_version = getattr(batch, "metadata", {}).get("schema_version")
+    rows = prepare_rows(symbol, batch.prices, schema_version=schema_version)
     try:
         # Validate complete request evidence before opening a database connection.
         storage_context = batch.storage_context
