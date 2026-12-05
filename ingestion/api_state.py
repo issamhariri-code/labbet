@@ -175,7 +175,12 @@ class StateStore:
         if os.name != 'nt':
             for suffix in ('', '-wal', '-shm', '-journal'):
                 path = Path(self.path + suffix)
-                if path.exists() and stat.S_IMODE(path.stat().st_mode) & 0o077:
+                try:
+                    mode = path.stat().st_mode
+                except FileNotFoundError:
+                    # A committing writer can remove its journal between observations.
+                    continue
+                if stat.S_IMODE(mode) & 0o077:
                     raise StateRejected("state_permissions")
 
     def _connect(self):
@@ -223,6 +228,7 @@ class StateStore:
                 raise StateRejected("clock_regression")
             now = float(row[0])
         db.execute("INSERT INTO settings VALUES ('clock_floor', ?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", (str(now),))
+        return now
 
     @staticmethod
     def _recover(db, now):
@@ -274,7 +280,7 @@ class StateStore:
 
     def assert_credential_active(self, identity, version, now, *, require_current=False):
         with self._transaction() as db:
-            self._clock(db, now)
+            now = self._clock(db, now)
             row = db.execute("SELECT expires_at,revoked_at FROM credentials WHERE identity=? AND version=?", (_identity(identity), version)).fetchone()
             if row is None:
                 raise ProfileError("credential_not_installed")
@@ -289,7 +295,7 @@ class StateStore:
 
     def revoke_credential(self, source_id, version, now):
         with self._transaction() as db:
-            self._clock(db, now)
+            now = self._clock(db, now)
             db.execute("INSERT INTO revocations VALUES (?,?,?) ON CONFLICT(source_id,version) DO UPDATE SET revoked_at=MIN(revoked_at,excluded.revoked_at)", (source_id, version, now))
             db.execute("UPDATE credentials SET revoked_at=? WHERE source_id=? AND version=?", (now, source_id, version))
 
@@ -310,7 +316,7 @@ class StateStore:
         policy = _quota_policy(limits, profile.max_concurrency)
         token = uuid.uuid4().hex
         with self._transaction() as db:
-            self._clock(db, wall_now)
+            wall_now = self._clock(db, wall_now)
             self._recover(db, wall_now)
             db.execute("INSERT OR IGNORE INTO scopes(scope,policy) VALUES (?,?)", (profile.quota_scope, policy))
             scope = db.execute("SELECT policy,cooldown_until FROM scopes WHERE scope=?", (profile.quota_scope,)).fetchone()
@@ -381,15 +387,39 @@ class StateStore:
             raise StateRejected("unknown_lease")
         return row
 
-    def success(self, lease, wall_now, *, rows=0, data_age_seconds=None, request_id=None):
+    def finish_historical_read(self, lease, wall_now, *, accepted):
+        """Close a metered audit read without advancing ingestion health or pending storage."""
+        if type(accepted) is not bool:
+            raise StateRejected("invalid_observation")
+        outcome = "succeeded" if accepted else "failed"
+        with self._transaction() as db:
+            wall_now = self._clock(db, wall_now)
+            job = self._active(db, lease)
+            if job['status'] != 'running' or wall_now >= job['expires_at']:
+                raise StateRejected("late_result")
+            db.execute("UPDATE jobs SET status=?,ended_at=?,category='historical_read' WHERE token=?",
+                       (outcome, wall_now, lease.token))
+            db.execute("UPDATE circuits SET probe_token=NULL WHERE source_id=? AND probe_token=?",
+                       (lease.source_id, lease.token))
+
+    def success(self, lease, wall_now, *, rows=0, data_age_seconds=None, request_id=None,
+                commit_guard=None):
         if type(rows) is not int or rows < 0 or (data_age_seconds is not None and (not _finite(data_age_seconds) or data_age_seconds < 0)):
             raise StateRejected("invalid_observation")
         request_id = lease.request_id if request_id is None else request_id
         if not _label(request_id):
             raise StateRejected("invalid_request_id")
+        if commit_guard is not None and not callable(commit_guard):
+            raise StateRejected("invalid_commit_guard")
         with self._transaction() as db:
-            self._clock(db, wall_now)
+            wall_now = self._clock(db, wall_now)
             job = self._active(db, lease)
+            if commit_guard is not None:
+                accepted = commit_guard()
+                if type(accepted) is not bool:
+                    raise StateRejected("invalid_commit_guard")
+                if not accepted:
+                    raise StateRejected("deadline")
             if job['status'] != 'running' or wall_now >= job['expires_at']:
                 raise StateRejected("late_result")
             db.execute("UPDATE jobs SET status='succeeded',ended_at=?,rows_accepted=? WHERE token=?", (wall_now, rows, lease.token))
@@ -411,7 +441,7 @@ class StateStore:
         if not _label(source_id) or not _label(request_id):
             raise StateRejected("invalid_identifier")
         with self._transaction() as db:
-            self._clock(db, now)
+            now = self._clock(db, now)
             row = db.execute("SELECT storage_status FROM health WHERE source_id=?", (source_id,)).fetchone()
             if row is None:
                 self._observe(db, source_id, 'unknown', now)
@@ -432,7 +462,7 @@ class StateStore:
         if not _label(category) or not _finite(retry_after_seconds) or retry_after_seconds < 0 or type(transient) is not bool:
             raise StateRejected("invalid_observation")
         with self._transaction() as db:
-            self._clock(db, wall_now)
+            wall_now = self._clock(db, wall_now)
             job = self._active(db, lease)
             if job['status'] != 'running':
                 return False
@@ -452,7 +482,7 @@ class StateStore:
 
     def release(self, lease, wall_now):
         with self._transaction() as db:
-            self._clock(db, wall_now)
+            wall_now = self._clock(db, wall_now)
             job = self._active(db, lease)
             if job['status'] == 'running':
                 db.execute("UPDATE jobs SET status='cancelled',ended_at=?,category='cancelled' WHERE token=?", (wall_now, lease.token))
@@ -462,7 +492,7 @@ class StateStore:
         if not _label(source_id) or not _label(status) or (category is not None and not _label(category)):
             raise StateRejected("invalid_observation")
         with self._transaction() as db:
-            self._clock(db, wall_now)
+            wall_now = self._clock(db, wall_now)
             return self._observe(db, source_id, status, wall_now, category)
 
     def health(self, source_id):
