@@ -6,7 +6,9 @@ import hashlib
 import ipaddress
 import json
 import math
+import os
 import re
+import stat
 import threading
 import unicodedata
 from urllib.parse import urlsplit
@@ -267,6 +269,31 @@ class CredentialSnapshot:
     expires_at: float | None = None
 
 
+def _credential_value(name, environ):
+    location = environ.get(name + "_FILE")
+    if location is None:
+        try:
+            return environ[name]
+        except (KeyError, TypeError):
+            raise ProfileError("missing_credential") from None
+    if name in environ and environ[name]:
+        raise ProfileError("ambiguous_credential")
+    if type(location) is not str or not os.path.isabs(location):
+        raise ProfileError("invalid_credential_file")
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(location, flags), "rb") as handle:
+            mode = os.fstat(handle.fileno()).st_mode
+            if not stat.S_ISREG(mode) or mode & 0o077:
+                raise ProfileError("invalid_credential_file")
+            value = handle.read(8194)
+        if len(value) > 8193:
+            raise ProfileError("invalid_credential_file")
+        return value.removesuffix(b"\n").decode("utf-8")
+    except (OSError, ValueError, AttributeError):
+        raise ProfileError("invalid_credential_file") from None
+
+
 class CredentialStore:
     """Memory-only secrets; optional persistent version/revocation metadata.
 
@@ -289,10 +316,7 @@ class CredentialStore:
             expires_at = profile.credential_expires_at
         elif profile.credential_expires_at is not None and expires_at != profile.credential_expires_at:
             raise ProfileError("credential_expiry_mismatch")
-        try:
-            secret = environ[profile.credential_env]
-        except (KeyError, TypeError):
-            raise ProfileError("missing_credential") from None
+        secret = _credential_value(profile.credential_env, environ)
         if not isinstance(secret, str) or not secret.strip() or len(secret) > 8192 or any(unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in secret):
             raise ProfileError("invalid_credential")
         if expires_at is not None and (not _finite(expires_at) or expires_at < 0):
