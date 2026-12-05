@@ -15,15 +15,17 @@ from decimal import Decimal, InvalidOperation, localcontext
 import hashlib
 import json
 import re
-from uuid import uuid4
+from typing import NamedTuple
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from api_contracts import ApiFailure
+from api_price_precision import EXTENDED, LEGACY, price_precision
 from api_provenance import RequestProvenance, provenance_from_documents, validate_provenance_binding
 
 
 MAX_ROWS = 100_000
-MAX_PRICE = Decimal("999999999999.999999")
+MAX_PRICE = LEGACY.maximum
 MAX_VOLUME = 9_223_372_036_854_775_807
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}\Z")
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
@@ -38,6 +40,45 @@ class PersistResult:
     inserted_revisions: int
     advanced_current: int
     replayed: bool
+
+
+class _StoredRun(NamedTuple):
+    run_id: UUID
+    source_id: str
+    instrument_id: str
+    symbol: str
+    request_id: str
+    observed_at: datetime
+    received_at: datetime
+    config_version: str
+    payload_hash: str
+    batch_hash: str
+    contract_metadata: dict
+    row_count: int
+    contract_hash: str
+
+
+class _StoredRevision(NamedTuple):
+    trade_date: date
+    open_price: Decimal
+    high_price: Decimal
+    low_price: Decimal
+    close_price: Decimal
+    volume: int
+    content_hash: str
+    source_id: str
+    instrument_id: str
+    contract_hash: str
+    observed_at: datetime
+
+    def price_row(self, symbol):
+        return (symbol, self.trade_date, self.open_price, self.high_price,
+                self.low_price, self.close_price, self.volume)
+
+
+# Both archive readers use the same field layout and integrity checks.
+_RUN_COLUMNS = ", ".join(f"r.{field}" for field in _StoredRun._fields)
+_REVISION_COLUMNS = ", ".join(f"v.{field}" for field in _StoredRevision._fields)
 
 
 def _identifier(value, field):
@@ -87,7 +128,8 @@ def _metadata(value):
     return result
 
 
-def _rows(value, symbol):
+def _rows(value, symbol, schema_version=None):
+    precision = price_precision(schema_version)
     result = []
     seen = set()
     try:
@@ -106,13 +148,14 @@ def _rows(value, symbol):
             raise ValueError("API storage: invalid or duplicate trade date")
         prices = (open_price, high_price, low_price, close_price)
         for price in prices:
-            if type(price) is not Decimal or not price.is_finite() or not 0 < price <= MAX_PRICE:
+            if type(price) is not Decimal or not price.is_finite() or not 0 < price <= precision.maximum:
                 raise ValueError("API storage: invalid price")
             try:
                 with localcontext() as context:
                     context.prec = 32
-                    if price != price.quantize(Decimal("0.000001")):
-                        raise ValueError("API storage: price exceeds six decimal places")
+                    if price != price.quantize(precision.unit):
+                        places = "six" if precision is LEGACY else "eleven"
+                        raise ValueError("API storage: price exceeds " + places + " decimal places")
             except InvalidOperation:
                 raise ValueError("API storage: invalid price precision") from None
         if not low_price <= open_price <= high_price or not low_price <= close_price <= high_price:
@@ -120,7 +163,7 @@ def _rows(value, symbol):
         if type(volume) is not int or not 0 <= volume <= MAX_VOLUME:
             raise ValueError("API storage: invalid volume")
         seen.add(trade_date)
-        canonical = [trade_date.isoformat(), *(format(price, ".6f") for price in prices), volume]
+        canonical = [trade_date.isoformat(), *(format(price, f".{precision.scale}f") for price in prices), volume]
         result.append((tuple(item), _digest(canonical), canonical))
     if not result:
         raise ValueError("API storage: empty batch")
@@ -147,8 +190,11 @@ def _read_provenance_record(cursor, run_id):
         JOIN labbet_api.availability_manifests m USING (manifest_hash)
         WHERE p.run_id = %s
     """, (run_id,))
-    row = cursor.fetchone()
-    if row is None:
+    return _decode_provenance_record(cursor.fetchone())
+
+
+def _decode_provenance_record(row):
+    if row is None or all(value is None for value in row):
         return None
     try:
         result = provenance_from_documents(row[2], row[3])
@@ -182,7 +228,8 @@ def persist_batch(connection, *, source_id, instrument_id, symbol, request_id,
     if observed_at > received_at:
         raise ValueError("API storage: observation is later than reception")
     metadata = _metadata(metadata)
-    prepared = _rows(rows, symbol)
+    prepared = _rows(rows, symbol, metadata["schema_version"])
+    extended = price_precision(metadata["schema_version"]) is EXTENDED
     contract_hash = _digest(metadata)
     manifest_document = request_document = manifest_hash = provenance_hash = None
     if provenance is not None:
@@ -204,6 +251,13 @@ def persist_batch(connection, *, source_id, instrument_id, symbol, request_id,
 
     with connection.transaction():
         with connection.cursor() as cursor:
+            if extended:
+                cursor.execute("""SELECT count(*) = 4 FROM pg_catalog.pg_attribute
+                    WHERE attrelid = 'labbet_api.price_revisions'::regclass AND NOT attisdropped
+                    AND attname IN ('open_price','high_price','low_price','close_price')
+                    AND atttypid = 'pg_catalog.numeric'::regtype AND atttypmod = -1""")
+                if not cursor.fetchone()[0]:
+                    raise ApiFailure("storage_precision_schema_required")
             # Every writer takes locks in the same order. Hash collisions only
             # serialize unrelated work; full database keys still define identity.
             cursor.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)",
@@ -269,8 +323,11 @@ def persist_batch(connection, *, source_id, instrument_id, symbol, request_id,
                      trade_date, observed_at, open_price, high_price, low_price,
                      close_price, volume, content_hash)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """, (revision_id, run_id, source_id, instrument_id, contract_hash,
+                """ + (" RETURNING open_price,high_price,low_price,close_price" if extended else ""),
+                    (revision_id, run_id, source_id, instrument_id, contract_hash,
                       row[1], observed_at, *row[2:], content_hash))
+                if extended and cursor.fetchone() != tuple(row[2:6]):
+                    raise ApiFailure("storage_precision_mismatch")
                 cursor.execute("""
                     INSERT INTO labbet_api.current_prices
                     (source_id, instrument_id, contract_hash, trade_date, revision_id, observed_at)
@@ -284,6 +341,38 @@ def persist_batch(connection, *, source_id, instrument_id, symbol, request_id,
             return PersistResult(run_id, len(prepared), len(prepared), advanced, False)
 
 
+def _verify_stored_run(run, revisions, provenance):
+    """Verify the complete run, including rows outside a historical selection."""
+    try:
+        observed = _timestamp(run.observed_at, "observed_at")
+        received = _timestamp(run.received_at, "received_at")
+        if observed > received or not 1 <= len(revisions) == run.row_count <= MAX_ROWS:
+            raise ValueError
+        metadata = _metadata(run.contract_metadata)
+        if _digest(metadata) != run.contract_hash:
+            raise ValueError
+        prepared = _rows((v.price_row(run.symbol) for v in revisions), run.symbol, metadata["schema_version"])
+        for revision, (_, content_hash, _) in zip(revisions, prepared, strict=True):
+            if (revision.content_hash != content_hash or revision.source_id != run.source_id
+                    or revision.instrument_id != run.instrument_id
+                    or revision.contract_hash != run.contract_hash
+                    or _timestamp(revision.observed_at, "observed_at") != observed):
+                raise ValueError
+        if provenance is not None:
+            validate_provenance_binding(provenance, source_id=run.source_id,
+                instrument_id=run.instrument_id, symbol=run.symbol, observed_at=observed,
+                received_at=received, config_version=run.config_version, metadata=metadata,
+                session_dates=tuple(v.trade_date for v in revisions))
+        expected = _batch_fingerprint(source_id=run.source_id, instrument_id=run.instrument_id,
+            symbol=run.symbol, request_id=run.request_id, observed_at=observed, received_at=received,
+            config_version=run.config_version, payload_hash=run.payload_hash, metadata=metadata,
+            prepared=prepared, provenance_hash=None if provenance is None else provenance.fingerprint)
+        if expected != run.batch_hash:
+            raise ValueError
+    except (ApiFailure, ValueError, TypeError, KeyError, IndexError, OverflowError):
+        raise ApiFailure("provenance_integrity") from None
+
+
 def read_request_provenance(connection, *, source_id, request_id):
     """Read and audit a committed request against its actual immutable price rows.
 
@@ -294,46 +383,19 @@ def read_request_provenance(connection, *, source_id, request_id):
     source_id, request_id = _identifier(source_id, "source_id"), _identifier(request_id, "request_id")
     with connection.transaction():
         with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT run_id, instrument_id, symbol, observed_at, received_at, config_version,
-                       payload_hash, batch_hash, contract_metadata, row_count, contract_hash
-                FROM labbet_api.ingestion_runs WHERE source_id=%s AND request_id=%s
+            cursor.execute(f"""
+                SELECT {_RUN_COLUMNS}
+                FROM labbet_api.ingestion_runs r WHERE r.source_id=%s AND r.request_id=%s
             """, (source_id, request_id))
-            run = cursor.fetchone()
-            if run is None:
+            record = cursor.fetchone()
+            if record is None:
                 raise ApiFailure("unknown_request")
-            provenance = _read_provenance_record(cursor, run[0])
-            cursor.execute("""
-                SELECT trade_date, open_price, high_price, low_price, close_price, volume,
-                       content_hash, source_id, instrument_id, contract_hash, observed_at
-                FROM labbet_api.price_revisions WHERE run_id=%s ORDER BY trade_date
-            """, (run[0],))
-            stored = cursor.fetchmany(MAX_ROWS + 1)
-            try:
-                observed_at = _timestamp(run[3], "observed_at")
-                received_at = _timestamp(run[4], "received_at")
-                if observed_at > received_at:
-                    raise ValueError
-                if not 1 <= len(stored) == run[9] <= MAX_ROWS:
-                    raise ValueError
-                metadata = _metadata(run[8])
-                if _digest(metadata) != run[10]:
-                    raise ValueError
-                prepared = _rows([(run[2], *row[:6]) for row in stored], run[2])
-                for archived, computed in zip(stored, prepared):
-                    if (archived[6] != computed[1] or archived[7:] != (source_id, run[1], run[10], run[3])):
-                        raise ValueError
-                if provenance is not None:
-                    validate_provenance_binding(provenance, source_id=source_id,
-                        instrument_id=run[1], symbol=run[2], observed_at=observed_at, received_at=received_at,
-                        config_version=run[5], metadata=metadata,
-                        session_dates=tuple(item[0][1] for item in prepared))
-                expected = _batch_fingerprint(source_id=source_id, instrument_id=run[1], symbol=run[2],
-                    request_id=request_id, observed_at=observed_at, received_at=received_at, config_version=run[5],
-                    payload_hash=run[6], metadata=metadata, prepared=prepared,
-                    provenance_hash=None if provenance is None else provenance.fingerprint)
-                if expected != run[7]:
-                    raise ValueError
-            except (ApiFailure, ValueError, TypeError, KeyError, IndexError):
-                raise ApiFailure("provenance_integrity") from None
+            run = _StoredRun(*record)
+            provenance = _read_provenance_record(cursor, run.run_id)
+            cursor.execute(f"""
+                SELECT {_REVISION_COLUMNS} FROM labbet_api.price_revisions v
+                WHERE v.run_id=%s ORDER BY v.trade_date LIMIT %s
+            """, (run.run_id, MAX_ROWS + 1))
+            revisions = [_StoredRevision(*row) for row in cursor.fetchall()]
+            _verify_stored_run(run, revisions, provenance)
             return provenance
