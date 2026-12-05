@@ -4,6 +4,8 @@ from types import MappingProxyType
 from urllib.parse import urlencode
 
 from api_contracts import ApiFailure, alpha_daily
+from api_price_precision import PRECISE_SCHEMA
+from api_twelve_daily import TwelveDailyAdapter, RULE as TWELVE_RULE, SCHEMA as TWELVE_SCHEMA
 
 
 class AlphaDailyAdapter:
@@ -31,6 +33,10 @@ class DailyAdapterSpec:
     supported_contracts: frozenset[tuple[str, str]]
     availability_rules: frozenset[str] = frozenset()
 
+    @property
+    def binding_type(self):
+        return getattr(self.adapter_type, "binding_type", None)
+
 
 _DAILY_ADAPTERS = MappingProxyType({
     AlphaDailyAdapter.adapter_id: DailyAdapterSpec(
@@ -41,6 +47,12 @@ _DAILY_ADAPTERS = MappingProxyType({
         }),
         # Explicit reviewed bounds, not a claim about provider publication.
         availability_rules=frozenset({"reviewed-session-bounds-v1"}),
+    ),
+    TwelveDailyAdapter.adapter_id: DailyAdapterSpec(
+        adapter_type=TwelveDailyAdapter,
+        production_endpoints=("https://api.twelvedata.com/time_series",),
+        supported_contracts=frozenset({("raw", TWELVE_SCHEMA), ("raw", PRECISE_SCHEMA)}),
+        availability_rules=frozenset({TWELVE_RULE}),
     ),
 })
 
@@ -57,6 +69,8 @@ def daily_adapter_spec(adapter_id):
 def resolve_daily_adapter(profile, contract):
     spec = daily_adapter_spec(profile.adapter_id)
     rule = getattr(profile, "availability_rule_version", None)
+    if rule is None and spec.binding_type is not None:
+        raise ApiFailure("availability_required")
     if rule is not None and (type(rule) is not str or rule not in spec.availability_rules):
         raise ApiFailure("unsupported_availability_rule")
     if (profile.environment == "production"
