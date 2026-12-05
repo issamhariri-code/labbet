@@ -1,0 +1,10 @@
+# Optional Twelve Data credential mount for the ingestion service.
+services:
+  ingestion:
+    environment:
+      TWELVE_DATA_API_KEY_FILE: /run/secrets/twelve_data_api_key
+    secrets:
+      - twelve_data_api_key
+secrets:
+  twelve_data_api_key:
+    file: ${LABBET_TWELVE_SECRET_FILE:-${HOME}/.config/labbet/trading-bot/secrets/twelve_data_api_key}
