@@ -1,0 +1,1 @@
+profile.endpoint + '?' + urlencode({'function': 'TIME_SERIES_DAILY', 'symbol': contract.symbol, 'outputsize': 'compact', 'apikey': credential.secret})
