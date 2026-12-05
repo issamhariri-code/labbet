@@ -1,5 +1,5 @@
 """One owner of retries; immutable credentials and source identity per job."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
@@ -10,7 +10,7 @@ from types import MappingProxyType
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from api_adapters import resolve_daily_adapter
+from api_adapters import daily_adapter_spec, resolve_daily_adapter
 from api_availability import (plan_daily_request, require_available,
                               validate_available_result, validate_daily_request,
                               validate_source_availability)
@@ -63,10 +63,24 @@ def retry_after(value, now):
         return 0.0
 
 
+@dataclass(frozen=True, slots=True)
+class _LegacyDailyRequest:
+    adapter: object
+    contract: object
+    request_context: object
+
+    def authenticated_url(self, endpoint, secret):
+        return self.adapter.build_url(endpoint, self.contract.symbol, secret)
+
+    def parse_response(self, data, received):
+        at = received if self.request_context is None else self.request_context.reference_time
+        return self.adapter.parse(data, self.contract, at)
+
+
 class ApiClient:
     def __init__(self, state, credentials, *, policy=None, transport=request,
                  monotonic=time.monotonic, wall=time.time, sleep=time.sleep,
-                 jitter=random.random, transport_policy=None, availabilities=()):
+                 jitter=random.random, transport_policy=None, availabilities=(), instrument_bindings=()):
         self.state, self.credentials = state, credentials
         self.policy = policy or FetchPolicy()
         self.transport = transport
@@ -75,10 +89,24 @@ class ApiClient:
         if type(availabilities) is not tuple or any(
                 type(item) is not SourceAvailability for item in availabilities):
             raise ApiFailure("invalid_source_availability")
+        if type(instrument_bindings) is not tuple:
+            raise ApiFailure("invalid_instrument_binding")
+        bindings = {}
+        for item in instrument_bindings:
+            spec = daily_adapter_spec(getattr(item, "adapter_id", None))
+            if spec.binding_type is not type(item) or type(item.availability) is not SourceAvailability:
+                raise ApiFailure("invalid_instrument_binding")
+            bindings[(item.availability.source_id, item.availability.contract_fingerprint)] = item
         schedules = {(item.source_id, item.contract_fingerprint): item for item in availabilities}
-        if len(schedules) != len(availabilities):
+        schedules.update((key, item.availability) for key, item in bindings.items())
+        if len(schedules) != len(availabilities) + len(instrument_bindings):
             raise ApiFailure("duplicate_availability")
         self._availabilities = MappingProxyType(schedules)
+        self._instrument_bindings = MappingProxyType(bindings)
+
+    def instrument_binding(self, profile, contract):
+        """Return the configured instrument and publication rules for this source and contract."""
+        return self._instrument_bindings.get((profile.source_id, contract.fingerprint))
 
     def fetch(self, profile, contract, *, total_seconds=None, request_context=None):
         # Suppress untrusted exception contexts at the public boundary.
@@ -88,8 +116,12 @@ class ApiClient:
         except (ProfileError, StateRejected) as error:
             raise ApiFailure(error.code) from None
 
-    def _availability_request(self, profile, contract, request_context, now):
-        availability = self._availabilities.get((profile.source_id, contract.fingerprint))
+    def _availability_request(self, profile, contract, request_context, now, adapter):
+        key = (profile.source_id, contract.fingerprint)
+        binding = self._instrument_bindings.get(key)
+        if getattr(type(adapter), "binding_type", None) is not (type(binding) if binding is not None else None):
+            raise ApiFailure("instrument_binding_required")
+        availability = self._availabilities.get(key)
         if profile.availability_rule_version is None:
             if availability is not None or request_context is not None:
                 raise ApiFailure("availability_not_enabled")
@@ -132,7 +164,17 @@ class ApiClient:
                 or (not policy.test_mode and policy.ca_file is not None)):
             raise ApiFailure("configuration")
         adapter = resolve_daily_adapter(profile, contract)
-        availability, request_context = self._availability_request(profile, contract, request_context, now)
+        # The caller can retain a reference to the historical non-slotted DailyContract.
+        # Use a detached snapshot from selection through persistence, including retries.
+        contract = replace(contract)
+        availability, request_context = self._availability_request(profile, contract, request_context, now, adapter)
+        instrument = self.instrument_binding(profile, contract)
+        if instrument is None:
+            call = _LegacyDailyRequest(adapter, contract, request_context)
+            bound_proof = None
+        else:
+            call = instrument.bind(contract, request_context, profile.config_hash)
+            bound_proof = call.provenance
         if availability is None:
             contract.completed_sessions(now)
         elif self.monotonic() >= deadline:
@@ -141,7 +183,7 @@ class ApiClient:
         credential = self.credentials.snapshot(profile, self.wall())
         request_id = str(uuid4())
         # A snapshot is captured once; concurrent rotation cannot change this URL.
-        url = adapter.build_url(profile.endpoint, contract.symbol, credential.secret)
+        url = call.authenticated_url(profile.endpoint, credential.secret)
         for attempt in range(self.policy.max_attempts):
             remaining = deadline - self.monotonic()
             if remaining <= 0:
@@ -161,14 +203,18 @@ class ApiClient:
                                          retry_after=response.headers.get("retry-after"))
                 data = decode_json(response.body, max_bytes=self.policy.max_bytes)
                 received = datetime.fromtimestamp(self.wall(), timezone.utc)
-                evaluation_time = received if request_context is None else request_context.reference_time
-                prices, observed = adapter.parse(data, contract, evaluation_time)
+                try:
+                    prices, observed = call.parse_response(data, received)
+                except ApiFailure as error:
+                    if error.code == "rate_limited" and error.status == 429:
+                        raise TransportError("http", status=429, retry_after=response.headers.get("retry-after")) from None
+                    raise
                 if availability is not None:
                     validate_available_result(availability, request_context, contract,
                                               prices, observed, received)
                 # Keep original OHLCV validation as the one shared authority.
                 from api_validation import prepare_rows
-                prepare_rows(contract.symbol, prices)
+                prepare_rows(contract.symbol, prices, schema_version=contract.schema_version)
                 self.credentials.assert_active(credential, self.wall())
                 if self.monotonic() >= deadline:
                     raise ApiFailure("deadline")
@@ -176,12 +222,11 @@ class ApiClient:
                     "price_basis": contract.price_basis, "schema_version": contract.schema_version,
                     "market_timezone": contract.timezone, "market": contract.exchange})
                 # Bind storage version to BOTH connection profile and calendar/contract.
-                binding = profile.config_hash + contract.fingerprint
-                if availability is not None:
-                    binding += availability.fingerprint
-                version = hashlib.sha256(binding.encode()).hexdigest()
-                provenance = None if availability is None else RequestProvenance(
-                    contract, availability, request_context, profile.config_hash)
+                provenance = bound_proof
+                if availability is not None and provenance is None:
+                    provenance = RequestProvenance(contract, availability, request_context, profile.config_hash)
+                version = (provenance.config_version if provenance is not None else
+                           hashlib.sha256((profile.config_hash + contract.fingerprint).encode()).hexdigest())
                 batch = PriceBatch(prices, profile.source_id, contract.instrument_id,
                                   contract.symbol, request_id, observed, received, version,
                                   hashlib.sha256(response.body).hexdigest(), metadata,
@@ -192,9 +237,17 @@ class ApiClient:
                     self.credentials.assert_active(credential, self.wall())
                     if self.monotonic() >= deadline:
                         raise ApiFailure("deadline")
-                self.state.success(lease, self.wall(), rows=len(prices),
-                                   data_age_seconds=(received-observed).total_seconds(),
-                                   request_id=request_id)
+                try:
+                    self.state.success(lease, self.wall(), rows=len(prices),
+                                       data_age_seconds=(received-observed).total_seconds(),
+                                       request_id=request_id,
+                                       commit_guard=lambda: self.monotonic() < deadline)
+                except StateRejected as error:
+                    if error.code != "deadline":
+                        raise
+                    # The guarded success rolled back. The common ApiFailure path
+                    # below closes this lease once with category=deadline.
+                    raise ApiFailure("deadline") from None
                 return batch
             except TransportError as error:
                 transient = error.kind in ("network", "dns", "timeout", "truncated") or (
@@ -245,10 +298,10 @@ class ApiClient:
         if enabled or request_context is not None:
             now = datetime.fromtimestamp(self.wall(), timezone.utc)
             # Both sources must cover the SAME target before either starts I/O.
-            resolve_daily_adapter(primary, contract)
-            resolve_daily_adapter(backup, contract)
-            _, request_context = self._availability_request(primary, contract, request_context, now)
-            self._availability_request(backup, contract, request_context, now)
+            primary_adapter = resolve_daily_adapter(primary, contract)
+            backup_adapter = resolve_daily_adapter(backup, contract)
+            _, request_context = self._availability_request(primary, contract, request_context, now, primary_adapter)
+            self._availability_request(backup, contract, request_context, now, backup_adapter)
         try:
             if request_context is None:
                 return self.fetch(primary, contract)
