@@ -82,7 +82,7 @@ class ResolverRegistryIntegrationTests(unittest.TestCase):
     def tearDown(self):
         self.assertIs(api_adapters._DAILY_ADAPTERS, self.original)
         self.assertEqual(registry_view(self.original), self.before)
-        self.assertEqual(tuple(self.original), (ALPHA,))
+        self.assertEqual(tuple(self.original), (ALPHA, "twelve-us-equity-eod-v1"))
 
     def accept(self, p, c, expected_type):
         before = pickle.dumps((p, c))
