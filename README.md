@@ -4,178 +4,135 @@
 
 **Linux · Docker · Python · PostgreSQL · SQLite**
 
-Lärandeprojekt under aktiv utveckling · Uppdaterat 21 november 2026
+Lärandeprojekt under aktiv utveckling · Uppdaterat 11 december 2026
 
 [Status](#status-och-fokus) · [Milstolpar](#milstolpar) · [Teknik](#teknik-och-ansvar) · [Projektstruktur](#projektstruktur) · [Verifiering](#tester-och-verifiering) · [Vision](#vision-och-principer) · [Nästa steg](#plan-framåt)
 
 ---
 
-Ett långsiktigt lärande- och utvecklingsprojekt inom **Linux, Docker, Python och PostgreSQL**. Målet är att bygga en tradingbot med tillförlitliga data, begripliga beslutsregler, spårbara resultat och oberoende riskkontroll. Arbetet börjar med datainhämtning och robust infrastruktur och går vidare stegvis mot analys, historisk utvärdering och simulerad handel.
-
-Jag skriver normalt koden för hand för att förstå hur delarna fungerar. AI-stöd används för resonemang, arkitektur, avgränsad implementation, granskning och verifiering. Varje nytt steg ska gå att förklara, testa och följa upp.
+Ett långsiktigt lärande- och utvecklingsprojekt inom **Linux, Docker, Python och PostgreSQL**. Målet är att bygga en tradingbot med tillförlitliga marknadsdata, begripliga beslutsregler, spårbara resultat och oberoende riskkontroll. Jag skriver normalt koden för hand för att förstå hur delarna fungerar. AI-stöd används för arkitektur, avgränsad implementation, granskning och verifiering.
 
 ## Status och fokus
 
-**Projektet har gått från ett första API-till-databas-flöde till en gemensam API-grund med flera kvotfönster, registerstyrda adaptrar och beständig begäransproveniens.** Det senaste utvecklingssteget är historisk prisavläsning med en uttrycklig mottagningsbryttid.
+Projektet har gått från ett första API-till-databas-flöde till ett prisarkiv där flera instrument kan läsas vid en gemensam bryttid och exakt samma prisrevisioner kan återspelas från ett sparat kvitto. Det aktiva arbetskortet gäller **samlad portföljprövning före det första portföljbacktestet**.
 
-Den senaste samlade verifieringen av utvecklingsversionen, den **21 november 2026**, omfattade **755 unika testmetoder: 0 fel, 0 överhoppade, 0 varningar och exitkod 0**. Lokal TLS, separat PostgreSQL, begränsad databasroll och återställningsprov ingick.
-
-### Publicerat och senaste utvecklingsversion
-
-Den publicerade koden omfattar API-grunden, källbundet tillgänglighetsunderlag och beständig proveniens. Den nyare historiska prisavläsningen och dess nya tester är implementerade och verifierade lokalt, men ingår ännu inte i denna publicerade kodversion. Det är den lokala utvecklingsversionen som omfattas av 755-testersresultatet; den föregående samlade verifieringen för provenienssteget omfattade 726 metoder.
-
-### Drift och granskning
-
-Alpha Vantage-flödet är sedan tidigare godkänt för **kontrollerad manuell hämtning för vald ticker till PostgreSQL**. Verklig lagring av 100 handelsdagar samt beständig API-state, backup och isolerad återläsning har verifierats.
-
-De senare tillgänglighets-, proveniens- och historikändringarna är verifierade i separata testmiljöer. De innebär inget nytt produktionsinförande. Aktivering av nya scheman och funktioner kräver granskning av migrationer, rättigheter, återställning och byggd image.
-
-**Bara Alpha är verkligt registrerad.** En andra adapter används syntetiskt i tester för att pröva att infrastrukturen fungerar för olika klasser, adresser, nycklar och svarformat. Twelve Data är fortsatt kandidat för nästa verkliga källa; dess adapter, publiceringsregler och verkliga åtkomst är ännu inte verifierade. API-arbetet och grinden inför paper trading är fortsatt öppna.
+| Område | Nuläge |
+| --- | --- |
+| Kod på GitHub | `main` omfattar Alpha Vantage- och Twelve Data-adaptrarna, frysta begäranden, versionsstyrd prisprecision, gruppvis historikläsning, revisionskvitton, tidsgränser vid låsväntan och tillhörande tester. |
+| Kontrollerad drift | Alpha Vantage är godkänd för manuell hämtning av en vald ticker till PostgreSQL. Twelve Data har använts i avgränsade kontoprov. Det utökade prisschemat har prövats i separat databas och väntar på ett eget driftinförande. |
+| Lokal utvecklingsversion | Källjämförelsen för ONDS och arbetskortet för beslutstid och handelsfönster är klara. Portföljkortets första prov av gemensam kapitaltilldelning och beständiga reservationer är verifierade. Plattformen är i förberedelsefasen inför strategibacktest och paper trading. |
 
 ## Milstolpar
-
-Den första grunden var ett sammanhängande dataflöde:
 
 ```text
 Alpha Vantage → Python → PostgreSQL → separat SQL-läsning
 ```
 
-Sedan dess har fokus flyttats till kontrollerade anrop, tidsriktiga data och underlag som går att återskapa.
-
 | Period | Milstolpe |
 | --- | --- |
-| 4 oktober 2026 | Första flödet verifierat med 100 sparade dagsrader för en vald symbol och separat SQL-kontroll. Två isolerade tester provade omvandling och stopp vid saknad data. |
-| 8–14 oktober 2026 | Datavalideringen utvecklades stegvis. Steget avslutades efter granskning med 32 godkända testmetoder. |
-| 15 oktober 2026 | API-felhantering, profiler, transportskydd, återförsök och lagring verifierades med 197 testmetoder, inklusive lokal HTTPS och separat PostgreSQL. |
-| 18 oktober 2026 | Avgränsat driftsgodkännande för manuell hämtning. Verklig lagring av 100 handelsdagar, beständig kvot- och körningshistorik samt backup med isolerad återläsning verifierades. |
-| 22–23 oktober 2026 | Explicit källval och kreditbaserad kvotbokföring infördes. Väntetid till tillräcklig kredit, återöppning och oförändrad state vid avslag verifierades; den då aktuella sviten nådde 204 metoder. |
-| 28–30 oktober 2026 | Flera samtidiga kvotfönster, avslag för permanent för hög anropskostnad och kompatibel profilmetadata infördes. JSON-profiler, loader och inventory kopplades ihop med verklig kvotbokföring. Samlad verifiering: 277 metoder. |
-| 30–31 oktober 2026 | Adaptervalet flyttades till ett gemensamt register för klass, adresser och kontraktskrav. Profil, loader, resolver och klient kopplades ihop med tidiga avslag och bevarade gamla hashvärden. Samlad verifiering: 397 metoder. |
-| 1 november 2026 | Frysta typer för sessioners tillgänglighet och källbundet underlag verifierades. UTC, sommartid, handelsdatum, oföränderlighet och stabila fingeravtryck provades separat. |
-| 2 november 2026 — tillgänglighet | Käll-, regel- och kontraktsbindning, fryst referenstid och mål-sessioner kopplades in i loader, klient och fallback. Samlad regression: 523 metoder. |
-| 2 november 2026 — proveniens | Kompletta kontrakt och begäransunderlag började arkiveras tillsammans med prisrevisioner i samma transaktion. Granskande återläsning, begränsade rättigheter, migrationsordning och syntetisk dump/restore verifierades. Samlad körning: 726 metoder. |
-| 21 november 2026 — senaste lokala steg | Historisk prisavläsning vid en explicit mottagningsbryttid verifierades. Alla 726 tidigare test-ID:n ingick och 29 nya tillkom: totalt 755. Återställningsprovet bevarade granskningen av 69 arkiverade begäranden; sex separata historiska urvalsfall gav identiska resultat efter återställning. |
+| 4–7 oktober 2026 | Första sammanhängande dataflödet och första publika kodversionen. 100 dagsrader för en vald symbol verifierades med separat SQL-läsning. |
+| 8–14 oktober 2026 | Validering av datum, OHLC-priser och volym färdiggranskades. Slutkontrollen för arbetskortet omfattade 32 godkända testmetoder. |
+| 15–18 oktober 2026 | API-profiler, transportskydd, återförsök och lagring verifierades med 197 testmetoder. Manuell Alpha-hämtning godkändes i avgränsad drift efter verklig lagring av 100 handelsdagar och isolerad återläsning av säkerhetskopian för API-tillstånd. |
+| 22–30 oktober 2026 | Explicit källval och kreditbaserad kvotbokföring infördes. Samtidiga kvotfönster, beräknad väntetid och kompatibla JSON-profiler verifierades i den samlade sviten med 277 metoder. |
+| 30 oktober–1 november 2026 | Ett gemensamt adapterregister knöt ihop källprofil, loader, resolver och klient. Samlad verifiering nådde 397 metoder. Frysta typer för handelssessioner och datatillgänglighet provades separat. |
+| 2 november 2026 | Källbundna tidsspärrar och frysta mål-sessioner kopplades in med 523 verifierade metoder. Därefter började kontrakt och begäransunderlag lagras atomiskt med prisrevisionerna. Den samlade sviten nådde 726 metoder och omfattade isolerad dump och återställning. |
+| 21 november 2026 · historik och återspelning | Historisk avläsning fick uttrycklig mottagningsbryttid och revisionsreferenser. Den första läsaren verifierades med 755 metoder. Gruppavläsning med en gemensam databasbild nådde 818 metoder. Versionsbundna kvitton gjorde det möjligt att återspela exakt valda revisioner. |
+| 21 november 2026 · Twelve Data och prisprecision | Tre samtidiga instrument och gemensam kreditbudget verifierades i 781-testerssteget. Fryst begäran genom hämtning och arkiv samt exakt prislagring tog sviten till 809 metoder. AAPL och MSFT klarade kontoprovens datumkontroll. Ett separat ONDS-prov matchade 100 datum, 400 priser och 100 volymer mot den validerade representationen av samma svar. Ett pris hade sju decimaler. |
+| 21 november 2026 · regression och belastning | 966 unika testmetoder passerade på den frysta API-versionen. Samtliga sex tabeller och granskningen av 135 arkiverade begäranden stämde efter återställning. Ett femminutersprov omfattade lokal TLS, samtidiga jobb och låsväntan i SQLite. |
+| 21–26 november 2026 · öppna källfrågor | AAPL:s publiceringsprov klarade 205 isolerade testmetoder, och det avsedda kontofönstret passerade utan mätning. För MNST bekräftade Twelve Data att en ojusterad dagsrad saknades. Den verkliga jämförelsen av priserna kring spliten väntar på den raden. |
+| 25–27 november 2026 | Mottagningskvittona för AAPL, MSFT och ONDS återspelades med gemensam bryttid. ONDS-inventeringen band 76 överlappande datum till arkiverade Alpha-revisioner. Den separata jämförelsevägen verifierades med skrivskyddad databas, beständig kvotbok och engångsspärr efter att det första kontoförsöket stannat före ett HTTP-svar. |
+| 5–11 december 2026 · publicering | Den granskade serien med 36 filcommits publicerades på GitHub. Serien innehåller bland annat Twelve Data-adaptern, grupphistoriken, revisionskvitton, kalenderstöd, precisionsmigrationen och drift- och skyddsdokumentationen. |
+| 11 december 2026 · källjämförelse, kort 1 | En ny Twelve-observation jämfördes i minnet med arkiverade Alpha-revisioner för ONDS. Samtliga 380 fältpar över 76 datum bedömdes. 295 var exakt lika och 85 hade oförklarade avvikelser. Alla stängningspriser matchade och samtliga volymer skilde sig. Källorna hålls åtskilda och volymernas jämförbarhet är fortsatt öppen. |
+| 11 december 2026 · beslutstid, kort 2 | Ett fryst arkivurval band beslutet till de revisioner som faktiskt var synliga. Versionerade handelsfönster och låsta beslutsunderlag provades i syntetiska fall, inklusive sen rättelse, ändrad slutvolym och en dagsrad där både stopp och mål träffades. Slutkontrollen gav 68 av 68 godkända metoder. |
+| 11 december 2026 · portföljprövning, kort 3 | Två samtidiga köp konkurrerade om samma kassa och gav samma tilldelning i omvänd ankomstordning. Beslut och reservation sparades atomiskt. Omstart, delavslut, okänt utfall och annullering provades. Den senaste grundkörningen gav 9 av 9 godkända metoder. Kortet pågår. |
 
 ## Vad grunden kan hantera
 
-### Källor, nycklar och anropsbudget
+### Källor, kvoter och prisprecision
 
-- Registerstyrt adapterval med godkända produktionsadresser och kontraktspar.
-- Frysta källprofiler och fasta nyckelversioner per jobb, med rotation och uttrycklig återkallelse.
-- Kontroll av även ej valda källor innan tillstånd och autentiseringsuppgifter konstrueras.
-- Atomisk kreditbokföring över flera kvotfönster och begränsad samtidighet i beständig SQLite.
-- Begränsade återförsök och en gemensam tidsbudget. Godkänd fallback använder reservkällans egen adapter, adress och nyckel.
-- HTTPS med kontrollerad origin, DNS-adresser och certifikat samt stopp för omdirigeringar och miljöproxy.
+- Registret kopplar varje profil till rätt adapter, adresser och kontrakt. Frysta begäranden binder instrument, börssegment, prisgrund och handelssessioner till både API-frågan och arkivet.
+- En beständig SQLite-bok håller gemensam kreditbudget över flera kvotfönster och följer samtidiga jobb, spärrar och nyckelversioner. Klienten kontrollerar tidsbudgeten även när den måste vänta på skrivlåset.
+- Transporten använder kontrollerad HTTPS och begränsade återförsök. En konfigurerad reservkälla måste uppfylla sitt eget kontrakt och täcka samma frysta begäran.
+- Prisarkivets kontrakt styr den exakta decimalskalan. Äldre kontrakt använder sex decimaler och det utökade kontraktet stöder upp till elva. Prisrevision och begäransproveniens lagras tillsammans i PostgreSQL.
 
-### Tidsbetydelse och arkiv
+### Tid, arkiv och exakt återspelning
 
-Börsstängning, tidigaste tillåtna användning och faktisk mottagning hålls isär. En operatörsgranskad spärrtid beskriver en policygräns; den bevisar inte att leverantören publicerade färdiga data vid just den tidpunkten.
+Börsstängning, tidigaste tillåtna användning, faktisk mottagning och synlighet i beslutsprocessens databasbild är olika tidpunkter. En källregel anger när en dagsrad tidigast får användas. Faktisk leverantörspublicering behöver observation.
 
-När tillgänglighetsfunktionen aktiveras binds underlaget till rätt källa, regelversion och hela datakontraktet. Alla efterfrågade sessioner ska täckas och varje returnerad rad ska klara sin egen tidsspärr. Fallback använder samma frysta begäran och reservkällans eget underlag.
+Den publicerade historikläsaren väljer revisioner för en eller flera prisströmmar vid en gemensam mottagningsbryttid. Saknade dagar, motstridiga revisioner och skadat underlag stoppar urvalet. Ett sparat revisionskvitto gör att det ursprungliga urvalet kan återspelas även efter senare rättelser.
 
-Kontrakt, tillgänglighetsunderlag, referenstid, mål-sessioner och profilhash sparas som versionsbundna dokument. Prisrevisioner och begäransproveniens lagras atomiskt. Granskande återläsning jämför dokumenten med de faktiskt lagrade raderna och deras hashvärden. Äldre format behåller sin verifierade kompatibilitet.
-
-### Senaste lokala steg: vad hade vi tagit emot vid en viss tid?
-
-Den historiska läsaren använder en explicit bryttid och ett bestämt urval handelsdagar. Hämtningar mottagna efter bryttiden utesluts, även när dagens pristabell redan pekar på en senare rättelse. Konflikter, saknade dagar och skadat eller otillräckligt arkivunderlag ger kontrollerade fel.
-
-Resultatet hänvisar till de prisrevisioner och begäranden som användes. Urvalet är reproducerbart för samma arkivinnehåll och bryttid. För att senare återskapa exakt vad ett verkligt beslut använde behöver även beslutets faktiska revisionsreferenser eller motsvarande arkivversion sparas. Det är ett kommande steg inför beslutsfasen.
+I den lokala utvecklingsversionen kan ett beslut dessutom frysa den arkivbild som faktiskt var läsbar när beslutet började. Journalen skiljer faktisk infångning från historisk rekonstruktion och binder underlaget till strategiversion, ordertyp och handelsfönster. De lokala portföljproven använder samma princip med en fryst kapitalbild och beständiga reservationer.
 
 ## Teknik och ansvar
 
 | Del | Roll i projektet |
 | --- | --- |
-| Linux | Servermiljö, filbehörigheter och driftunderlag. |
-| Docker Compose | Separata Python- och PostgreSQL-miljöer, nätverk och beständig lagring. |
-| Python | Källbindning, hämtning, datakontrakt, validering och proveniens. |
-| PostgreSQL | Prisrevisioner, transaktioner, arkiverat begäransunderlag och granskande återläsning. |
-| SQLite | Beständig samordning av kvoter, körningar, spärrar och nyckelversionsmetadata. |
+| Linux och Docker Compose | Bygg- och körmiljö med separata tjänster, nätverk och beständiga volymer. |
+| Python | Källbindning, hämtning, datakontrakt, validering och historikurval. |
+| PostgreSQL | Prisrevisioner, transaktioner, arkiverat begäransunderlag och revisionsläsning. |
+| SQLite | Beständigt API-tillstånd för kvoter, körningar och spärrar. Den lokala portföljprototypen använder en separat SQLite-bok för beslut och reservationer. |
 
-Kodens ansvar delas bland annat mellan [adaptrar](ingestion/api_adapters.py), [profiler](ingestion/api_profiles.py), [API-klient](ingestion/api_client.py), [transport](ingestion/api_transport.py), [datakontrakt](ingestion/api_contracts.py), [tillgänglighet](ingestion/api_availability.py), [proveniens](ingestion/api_provenance.py) och [lagring](ingestion/api_storage.py).
+Koden delar ansvaret mellan [adapterregistret](ingestion/api_adapters.py), [API-klienten](ingestion/api_client.py), [transporten](ingestion/api_transport.py), [proveniensen](ingestion/api_provenance.py), [lagringen](ingestion/api_storage.py), [historikläsaren](ingestion/api_history.py) och [revisionsurvalet](ingestion/api_history_selection.py).
 
 ## Projektstruktur
 
-Översikt över den publicerade delen; `*` grupperar närbesläktade filer.
-
 <details>
-<summary>Visa projektets mappar och filer</summary>
+<summary>Visa huvuddelarna i den publicerade koden</summary>
 
 ```text
 .
-├── README.md
-├── .gitignore
 ├── compose.yaml
 ├── compose.api.yaml
+├── compose.twelve.yaml
 ├── SELECT.sql
+├── docs/
+│   ├── API-DRIFT.md
+│   └── API-SKYDD.md
 ├── ingestion/
 │   ├── Dockerfile
 │   ├── requirements.txt
 │   ├── main.py
 │   ├── market_data.py
 │   └── api_*.py
+├── scripts/
+│   └── build_xnas_calendar_2026.py
 ├── sql/
 │   ├── 001_create_prices.sql
 │   ├── 002_api_provenance.sql
 │   ├── 003_ingestion_role.sql
-│   └── 004_request_provenance.sql
+│   ├── 004_request_provenance.sql
+│   └── 005_exact_price_precision.sql
 └── tests/
+    ├── fixtures/
+    ├── image_harness/
     └── test_*.py
 ```
 
 </details>
 
-Körkonfigurationen tillhandahålls lokalt och versionshanteras inte. `compose.api.yaml` använder den privata filen `config/api_sources.json`; den behöver finnas lokalt när API-tillägget används. Hela `config/` är undantagen genom `.gitignore`. Miljöfiler, nycklar, lokal state, databaser och säkerhetskopior hanteras också privat. SQL-migrationerna körs som separata, granskade steg; publicering av källkod aktiverar dem inte.
+Körkonfiguration, nycklar, databaser och säkerhetskopior hanteras lokalt. API-tillägget använder en privat källprofil under den Git-undantagna katalogen `config/`. Migrationerna är separata driftsteg. [API-drift](docs/API-DRIFT.md)
 
 ## Tester och verifiering
 
-Testantalet avser respektive körnings omfattning. De 755 metoderna är ett samlat resultat, där de 726 tidigare test-ID:na ingår. Antalen från milstolparna ska därför inte summeras.
-
-| Verifiering | Vad som prövades |
+| Körning | Omfattning och resultat |
 | --- | --- |
-| Källbindning och credentials | Fel källval/adress/kontrakt, tidiga avslag, syntetisk andra adapter, fallbackbudget, samtidighet, rotation och återkallelse. |
-| Kvoter och state | Samtliga kvotfönster, kreditkostnader, väntetider, scope-isolering, återöppning och full rollback vid avslag. |
-| Tillgänglighet och tidsurval | UTC, sommartid, handelsdatum, oförändrad referenstid, sessionstäckning och spärrtid för varje returnerad rad. |
-| Lagring och proveniens | Atomisk skrivning, idempotens, konflikter, korruptionsdetektering, äldre format och bevarad yttre transaktion. |
-| Transport och rättigheter | Verklig lokal TLS, begränsad inläsningsroll och avslag för otillåtna databasoperationer. |
-| Senaste lokala historikprov | Gränstider, sena rättelser, saknade dagar, samtidiga skrivningar och samma urval efter återställning. |
+| Fryst API-version, 21 november | **966 av 966** testmetoder i isolerad Docker med tillfällig PostgreSQL och lokal TLS. Noll fel, överhoppade tester och varningar. Samtliga 135 arkiverade begäranden kunde granskas med samma hash efter återställning. |
+| Belastningsprov, 21 november | Under fem minuter slutfördes 2 580 startförsök och 104 hämtningar lagrades. Inga jobb blev kvar. Vid hög last tog 965 hela försök längre än 1,2 sekunder. |
+| Riktad kontroll av publicerad kod, 11 december | **104 godkända tester**, exitkod 0, från ett skrivskyddat Git-arkiv i Docker utan externt nätverk. Urvalet täckte CLI, klient, profiler, transportens felgräns och båda dagsdataadaptrarna. |
+| Beslutstid och portfölj, 11 december | **68 av 68** för beslut och handelsfönster i en isolerad miljö med Python 3.13.16 och PostgreSQL 18.6. **9 av 9** i den senaste lokala portföljkörningen med syntetiska köp, delavslut och reservationer. |
 
-De senaste samlade körningarna använde nätverksisolerad Docker, temporära databaser och syntetiska TLS-fixturer. **Python 3.13.16, Psycopg 3.3.6, tzdata 2026.5 och PostgreSQL 18.6** användes i den dokumenterade 755-körningen. Produktionsdata och riktiga API-nycklar användes inte i dessa isolerade prov.
-
-Verifieringsmiljön kräver förberedda testfixturer och särskilt testdatabasunderlag. Delar av körunderlaget och de detaljerade rapporterna hanteras lokalt. En körning utan detta underlag kan inte jämställas med de dokumenterade fulla integrationstesterna.
-
-Tekniskt godkända tester visar programbeteende och dataintegritet inom testad omfattning. De bevisar inte fullständig marknadsdatatäckning, verklig leverantörsåtkomst, historisk publicering eller en lönsam handelsstrategi. Bredare produktionsaktivering och längre obevakad drift kräver egna verifierade steg.
+Testantalen gäller olika kodversioner och urval. Den breda API-regressionen använder isolerad databas och syntetisk TLS. De verkliga kontoproven redovisas separat som observationer av avgränsade instrument och datum. [API-skydd och verifieringsgränser](docs/API-SKYDD.md) · [Testfixturer](tests/fixtures/README.md)
 
 ## Vision och principer
 
-### Flera perspektiv på marknaden
+Jag vill bygga en bot som kan väga samman pris och volym med historisk instrumentidentitet, bolagshändelser, rapporter, finansieringsrisk, marknadsläge och nyheter. Varje ny källa behöver visa vilken information den tillför och när den blev tillgänglig. Rättelser och symbolbyten ska kunna följas över tid.
 
-Min ambition är att bygga en bot som kan väga samman flera typer av information och göra sina beslut möjliga att granska. Pris och volym är grunden. På sikt vill jag kunna sätta dem i sammanhang med instrumenthistorik, bolagshändelser, rapporter, finansieringsrisk, marknadsläge och relevanta nyheter.
-
-Flera algoritmer och urvalsregler ska kunna prövas var för sig och tillsammans, med tydliga indata och dokumenterade resultat. Nya datakällor läggs till när deras innehåll, tidsbetydelse och rättigheter fyller ett konkret behov.
-
-### Rätt data vid rätt tidpunkt
-
-Historiken behöver beskriva rätt instrument även efter symbolbyten, bolagshändelser och avnoteringar. Senare rättelser ska ha spårbar historik. Data som kom efter en bryttid får inte smyga in i ett äldre beslutsunderlag.
-
-En fortsatt idé är att låta varje beslut bära hänvisningar till exakt de arkiverade prisrevisioner och övriga underlag som det använde. Då kan en utvärdering förklara både varför ett beslut fattades och vilka fakta som faktiskt var tillgängliga.
-
-### Idéer som går att pröva
-
-Jag vill kunna jämföra idéer med enkla basmodeller och se om de håller på andra tidsperioder än dem de utvecklades på. Avgifter, likviditet och rimliga genomförandekostnader ska ingå i bedömningen. Även försök som inte förbättrar resultatet ska dokumenteras och hjälpa till att styra nästa steg.
-
-### Tydliga ansvar och kontrollerad utveckling
-
-Datainhämtning, analys, risk och orderhantering ska ha tydliga gränser. En framtida gemensam beslutskärna ska kunna användas i historiska tester, paper trading och eventuell senare drift. Riskkontrollen ska kunna stoppa ett förslag oberoende av algoritm eller språkmodell.
-
-Analys, backtesting, mäklarintegration och handel är ännu inte implementerade. Språkmodeller kan senare hjälpa till att strukturera text och belägg; beslut om nya versioner och riskgränser ligger kvar under mänsklig kontroll.
+En gemensam beslutskärna ska på sikt kunna användas vid historisk utvärdering, paper trading och eventuell senare drift. Strategier ska jämföras med enkla baslinjer över samma handelsmöjligheter och med realistiska avgifter, likviditetskrav och genomförandekostnader. Riskkontrollen ska kunna stoppa ett förslag oberoende av strategi och språkmodell. Versionsbyten och riskgränser beslutas av människor.
 
 ## Plan framåt
 
-1. **Granska senaste historiksteget.** Gå igenom den lokalt verifierade läsaren, dess gränser och återställningsbevis före nästa beroende steg.
-2. **Precisera nästa verkliga datakälla.** Granska publiceringstid, prisgrund, prisjusteringar, rättelseordning, åtkomst och datarättigheter. Därefter följer isolerade kontraktsprov, adapterarbete och ett separat godkänt verkligt hämtprov.
-3. **Förbereda kontrollerat införande.** Verifiera migrationer, återställningsväg, begränsade rättigheter och byggd image innan ny arkivfunktion aktiveras i drift.
-4. **Utöka belastnings- och återhämtningsproven.** Blanda fler samtidiga jobb, sena svar, leverantörsfel, avbrott och återstart. Mät även historikläsningens kostnad på en större datamängd före eventuell indexoptimering.
-5. **Bredda datagrunden och bevara beslutsunderlag.** Börja med instrumenthistorik och bolagshändelser. Pröva sedan avgränsade tillskott inom bolagsdata, makro, handelsbarhet och rapporthändelser. Förbered exakta revisionsreferenser inför framtida beslutsåterspelning.
-6. **Bygga och utvärdera analys.** Införa begripliga urvalsregler och algoritmer i små steg, följt av reproducerbara historiska tester och paper trading. Mäklaranslutning och verklig handel kräver egna granskade steg.
-
-Ordningen styrs av beroenden, datakvalitet och verifierade resultat. Nya idéer får utvecklas utan att planerat arbete presenteras som färdig funktion.
+1. **Slutför samlad portföljprövning.** Bind kassans observationstid till portföljbilden och pröva koncentrationsgräns, gemensam pris- och likviditetschock samt riskhantering av öppna innehav när ett instrument får sena data.
+2. **Lås underlaget för strategivärdering.** Behåll alla behöriga beslutstillfällen i utvärderingens nämnare, även vid datalucka, riskavslag, uteblivet avslut eller olöst värdering. Jämför med en baslinje under samma villkor och verifiera en syntetisk aktiesplit genom både signalserie och portfölj.
+3. **Komplettera de verkliga källbevisen.** AAPL:s faktiska publiceringstid är fortfarande obelagd. MNST:s kontoprov väntar på den saknade ojusterade handelsdagen och därefter verifiering av de båda prisserierna runt spliten.
+4. **Pröva primärkällan utan order före paper trading.** Lås instrumentmängd, strategins beslutstid och toleranser för täckning och aktualitet. Mät om hela underlaget hinner bli synligt och följ hur riskkontrollen hanterar sena eller saknade rader.
+5. **Bygg vidare mot historisk utvärdering och paper trading.** Strategi- och portföljbacktest följer respektive verifierade förkrav. Paper trading kräver dessutom godkända käll-, risk- och driftprov. Mäklaranslutning och verklig handel ligger i senare faser.
