@@ -20,7 +20,7 @@ Projektet har gått från ett första API-till-databas-flöde till ett prisarkiv
 | --- | --- |
 | Kod på GitHub | `main` omfattar Alpha Vantage- och Twelve Data-adaptrarna, frysta begäranden, versionsstyrd prisprecision, gruppvis historikläsning, revisionskvitton, tidsgränser vid låsväntan och tillhörande tester. |
 | Kontrollerad drift | Alpha Vantage är godkänd för manuell hämtning av en vald ticker till PostgreSQL. Twelve Data har använts i avgränsade kontoprov. Det utökade prisschemat har prövats i separat databas och väntar på ett eget driftinförande. |
-| Lokal utvecklingsversion | Källjämförelsen för ONDS och arbetskortet för beslutstid och handelsfönster är klara. Portföljkortets första prov av gemensam kapitaltilldelning och beständiga reservationer är verifierade. Plattformen är i förberedelsefasen inför strategibacktest och paper trading. |
+| Lokal utvecklingsversion | Källjämförelsen för vald ticker och arbetskortet för beslutstid och handelsfönster är klara. Portföljkortets första prov av gemensam kapitaltilldelning och beständiga reservationer är verifierade. Plattformen är i förberedelsefasen inför strategibacktest och paper trading. |
 
 ## Milstolpar
 
