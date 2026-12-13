@@ -69,6 +69,27 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, code)
         self.assertNotIn("private-provider-text", str(caught.exception))
 
+    def test_reference_etf_audit_is_separate_from_equity_ingestion(self):
+        from api_twelve_daily import read_reference_etf
+        for ticker in ("SPY", "IWM"):
+            job = plan()
+            sessions = job.provenance.request.sessions
+            schedule = tuple(item for item in job.provenance.contract.sessions if item[0] in sessions)
+            c = replace(job.provenance.contract, symbol=ticker, instrument_id="ARCX:" + ticker,
+                        exchange="ARCX", sessions=schedule)
+            doc = payload(job)
+            doc["meta"].update(symbol=ticker, exchange="NYSE", mic_code="ARCX", type="ETF")
+            _, rows = read_reference_etf(doc, c, sessions)
+            self.assertEqual([row[0] for row in rows], [ticker]*len(sessions))
+            self.reject("invalid_listing", TwelveListing, c.instrument_id, "ARCX")
+            for changed in (dict(symbol="QQQ"), dict(type="Common Stock"), dict(mic_code="XNYS"),
+                            dict(exchange="NASDAQ"), dict(currency="CAD")):
+                self.reject("source_metadata_mismatch", read_reference_etf,
+                            dict(doc, meta=dict(doc["meta"], **changed)), c, sessions)
+            self.reject("source_contract_mismatch", read_reference_etf, doc, c, sessions[:-1])
+            self.reject("price_basis_mismatch", read_reference_etf, dict(doc, adjust="splits"), c, sessions)
+            self.reject("incomplete_series", read_reference_etf, dict(doc, values=[]), c, sessions)
+
     def test_url_binds_exact_session_instrument_segment_adjustment_and_size(self):
         for symbol, segment in SEGMENTS.items():
             with self.subTest(symbol=symbol):
