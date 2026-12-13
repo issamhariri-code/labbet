@@ -4,9 +4,9 @@
 
 **Linux · Docker · Python · PostgreSQL · SQLite**
 
-Lärandeprojekt under aktiv utveckling · Uppdaterat 12 december 2026
+Lärandeprojekt under aktiv utveckling · Uppdaterat 13 december 2026
 
-[Status](#status-och-fokus) · [Milstolpar](#milstolpar) · [Backtesting](#backtesting-i-dagsläget) · [Teknik](#teknik-och-ansvar) · [Projektstruktur](#projektstruktur) · [Verifiering](#tester-och-verifiering) · [Vision](#vision-och-principer) · [Nästa steg](#plan-framåt)
+[Status](#status-och-fokus) · [Datakvalitet](#datakvalitet) · [Milstolpar](#milstolpar) · [Backtesting](#backtesting-i-dagsläget) · [Teknik](#teknik-och-ansvar) · [Projektstruktur](#projektstruktur) · [Verifiering](#tester-och-verifiering) · [Vision](#vision-och-principer) · [Nästa steg](#plan-framåt)
 
 ---
 
@@ -14,13 +14,48 @@ Ett långsiktigt lärande- och utvecklingsprojekt inom **Linux, Docker, Python o
 
 ## Status och fokus
 
-Projektet har ett prisarkiv där flera instrument kan läsas vid en gemensam bryttid och de valda prisrevisionerna kan återspelas från ett sparat kvitto. De första efterhandsproven med verkliga priser för ett instrument är avslutade. **Dagens fokus är att verifiera datagrunden för ett flerårigt backtest över flera instrument.** En orderfri mätning av primärkällans synlighet planeras separat. Paper trading och verklig handel ligger i senare faser.
+**Punkt 2 av 4 pågår.** Vi granskar prisbas, volym och bolagshändelser inför ett flerårigt backtest. Koden kan återspela ett beslut från de prisrevisioner som var synliga vid läsningen. För historik som hämtats i efterhand saknas ofta bevis för när uppgifterna först gick att använda.
 
-| Område | Nuläge |
-| --- | --- |
-| Kod på GitHub | `main` omfattar Alpha Vantage- och Twelve Data-adaptrarna, frysta begäranden, versionsstyrd prisprecision, gruppvis historikläsning och revisionskvitton. Den senaste publiceringen lade till [kapitaltilldelning](risk/portfolio.py), [portföljstress](risk/portfolio_stress.py), [split- och utdelningshantering](strategies/split_basis.py) och tre syntetiska testfiler. |
-| Kontrollerad drift | Alpha Vantage används för manuell hämtning till PostgreSQL. Twelve Data har använts i avgränsade källprov. Schemat för full begäransproveniens och den uppdaterade inläsningen har verifierats i isolering. Driftinförandet återstår. |
-| Lokal utvecklingsversion | Beslutstid, handelsfönster, portföljprövning och utvärdering med fast nämnare är verifierade inom sina offlineprov. En orderfri forskningskedja har testats med syntetiska data. Historiklängd, källrättigheter och verkliga synlighetskvitton avgör när ett större backtest kan starta. |
+> [!IMPORTANT]
+> Projektet är orderfritt. Resultaten nedan gäller datakvalitet, simulerade beslut och avgränsade tester. Ingen strategi har kvalificerat sig för paper trading.
+
+| Arbetsområde | Status | Vad återstår för godkännande? |
+| --- | --- | --- |
+| 1 · Femårshistorik | 🟡 Delvis verifierad | Säkerställ instrumentidentitet, lagringsrätt och gemensam täckning för 253 uppvärmningsdagar och 1 254 utvärderingsdagar per serie. |
+| 2 · Priser och bolagshändelser | 🔎 Pågår | Kontrollera återstående auktioner, två avvikande dagslägsta, volymdefinitioner och händelseregistrens fullständighet. |
+| 3 · Belastning | 🟡 Avgränsat prov godkänt | Upprepa med verklig historik under samtidig läsning och inläsning. Mät svarstider och resursbehov. |
+| 4 · Tillgänglighet vid beslut | ⚪ Planerad | Observera tio förregistrerade beslut 13–27 januari 2027 efter driftgranskning. |
+
+### Från observation till återspelning
+
+```mermaid
+flowchart TD
+    A["Dagsdata och källkontrakt"] --> B["Kontroll av identitet, datum och prisbas"]
+    B --> C["Versionsarkiv i PostgreSQL"]
+    C --> D["Synlig läsbild och revisionskvitto"]
+    D --> E["Hypotes och baslinje vid samma beslutstid"]
+    E --> F["Riskkontroll och gemensam budget"]
+    F --> G["Simulerat utfall eller dokumenterat bortfall"]
+    G --> H["Utvärdering över alla planerade beslut"]
+    D --> I["Återspelning med samma revisioner"]
+    I --> H
+```
+
+[Handelsfönster](execution/trading_windows.py) avgör när en simulering får börja. [Portföljboken](execution/portfolio_book.py) håller ihop reservationerna när flera förslag konkurrerar om samma pengar. [Utvärderingen](review/evaluation.py) behåller även dagar med saknade data eller riskavslag. Diagrammet sammanfattar de delar som prövats i isolering.
+
+## Datakvalitet
+
+Det första minnesprovet omfattade åtta serier och 2 024 dagsrader. Ett instrument med oklar kontinuitet över ett bolagsbyte hålls separat. Jämförelsen mellan Twelve Data och Alpaca SIP omfattar därför **fem aktier och två börshandlade fonder** under 10 december 2020–10 december 2021.
+
+| Kontroll | Utfall | Tolkning |
+| --- | ---: | --- |
+| Jämförda dagsfält | 8 855 / 8 855 | 7 instrument × 253 sessioner × 5 fält. Alla jämförelser genomfördes. |
+| Öppning, högsta, lägsta och stängning | 6 886 / 7 084 inom en cent | 4 082 var exakt lika. Av 198 större skillnader gällde 196 öppning eller stängning och två dagslägsta. |
+| Auktionsrelaterade avslut i SIP-utdraget | 184 / 196 observerade | Alla 184 låg inom en cent från Twelve Data. Tio öppningar och två stängningar kräver separat börsunderlag. |
+| Dagsvolym | 149 / 1 771 inom 1 % | Volymfilter måste granskas innan serierna kan användas tillsammans i likviditetskrav. |
+| Identifierade kontantutdelningar | 12 / 12 avstämda | Belopp, avstämningsdag och betalningsdag stämde. Fullständigheten för alla händelsetyper är öppen. |
+
+**Varför prisdefinitionen spelar roll.** Ett konsoliderat dagsfält och primärbörsens auktionspris kan bygga på olika avslut. Därför används SIP för definierade konsoliderade mått, Twelve Data som separat dagskontroll och primärbörsen för officiella auktionsvärden. Ett saknat avslut i ett utdrag räcker inte för att avgöra om en auktion ägde rum. Osäkra värden spärras i studien och datumet ligger kvar i redovisningen.
 
 ## Milstolpar
 
@@ -52,6 +87,9 @@ Alpha Vantage → Python → PostgreSQL → separat SQL-läsning
 | 12 december 2026 · flerårig historik | En daterad kalender, ett historiskt kandidaturval och två marknadsreferenser låstes för en femårsplan. Isolerade prov verifierade återspelning efter senare prisrevisioner, hantering av flera splitar och utdelningar, stopp vid oklar instrumentidentitet, atomisk inläsning och avgränsad arkivläsning vid många överlappande batcher. |
 | 12 december 2026 · verkligt uppvärmningsprov | Twelve Data levererade 2 024 dagsrader för åtta serier i ett minnesprov. Kalenderdatum, svarsmetadata och OHLCV kontrollerades utan luckor eller dubbletter. Raderna sparades inte i prisarkivet. |
 | 12 december 2026 · publicering | Sex granskade filcommits för kapitaltilldelning, portföljstress, splitjustering och tillhörande tester verifierades på GitHub. |
+| 13 december 2026 · källgranskning | Sju serier jämfördes fält för fält. Avvikande dagspriser följdes upp mot enskilda avslut. Handelsplats och handelsvillkor kontrollerades separat. |
+| 13 december 2026 · bolagshändelser | Utdelningsvillkor stämdes av mot emittentunderlag. Historiska instrumentbyten och perioder utan rapporterade händelser kräver egna bevis. |
+| 13 december 2026 · kod och test | Beslutstid, portföljbok, tidskontroller, efterhandsprov och testfall granskades i en separat kopia utan privat körkonfiguration. |
 
 ## Backtesting i dagsläget
 
@@ -62,7 +100,7 @@ Alpha Vantage → Python → PostgreSQL → separat SQL-läsning
 | Explorativ kontroll · 106 redan använda beslut | Att skilja tidigare intradagsrörelser från nattgap gav inget stöd för bättre val av köpdagar. | En ny hypotes behöver en orörd period och jämförelser med samma kostnader och kontrollerad exponering. |
 | Flerårig flerinstrumentstudie | Planen omfattar minst fem kalenderår per serie plus uppvärmning. Första fönstret har 1 254 utvärderingsdagar och 253 föregående sessioner per serie. En bred marknadsreferens och en småbolagsreferens ska vara tillgängliga vid samma beslutstid. | Det beständiga arkivet saknar fortfarande kompletta gemensamma jämförelsedatum. Slutligt instrumenturval, varaktig inläsning och effektstudie återstår. |
 
-**Vad minnesprovet visade.** Alla planerade uppvärmningsrader kom tillbaka med rätt datum och svarsmetadata. De är äldre priser som hämtades nu. Uppvärmningsprovet behöver fortfarande kompletteras med oberoende priskontroll, bekräftad rå prisbas, historiska instrumentkopplingar vid emittentbyten, daterade bolagshändelser och verifierad rätt till lagring och säkerhetskopiering.
+**Slutsats för nästa försök.** De två använda tidsfönstren är utvecklingsmaterial. Nästa hypotes behöver en orörd period, låst kostnadsmodell och förutbestämda jämförelser. [Kontrollurvalet](review/entry_placebo.py) hjälper till att skilja effekten av att välja vissa dagar från effekten av att köpa mer sällan.
 
 **Vad januarimätningen ska visa.** Målet är komplett data i tid för alla tio förregistrerade beslut, med ett faktiskt läskvitto för varje tillfälle. Försenade och uteblivna tillfällen ligger kvar i nämnaren. Mätningen gäller datans synlighet. En bedömning av handelsfördelen kräver ett eget försök med verkliga priser, tidsriktiga underlag och förutbestämda jämförelser.
 
@@ -79,9 +117,9 @@ Alpha Vantage → Python → PostgreSQL → separat SQL-läsning
 
 Börsstängning, tidigaste tillåtna användning, faktisk mottagning och synlighet i beslutsprocessens databasbild är olika tidpunkter. En källregel anger när en dagsrad tidigast får användas. Faktisk leverantörspublicering behöver observation.
 
-Den publicerade historikläsaren väljer revisioner för en eller flera prisströmmar vid en gemensam mottagningsbryttid. Saknade dagar, motstridiga revisioner och skadat underlag stoppar urvalet. Ett sparat revisionskvitto gör att det ursprungliga urvalet kan återspelas även efter senare rättelser.
+Historikläsaren väljer revisioner för en eller flera prisströmmar vid en gemensam mottagningsbryttid. Saknade dagar, motstridiga revisioner och skadat underlag stoppar urvalet. Ett sparat revisionskvitto gör att det ursprungliga urvalet kan återspelas även efter senare rättelser.
 
-I den lokala utvecklingsversionen kan ett beslut dessutom frysa den arkivbild som faktiskt var läsbar när beslutet började. Journalen skiljer faktisk infångning från historisk rekonstruktion och binder underlaget till strategiversion, ordertyp och handelsfönster. De lokala portföljproven använder samma princip med en fryst kapitalbild och beständiga reservationer.
+[Beslutsmodulen](strategies/decision_timing.py) kan dessutom frysa den arkivbild som faktiskt var läsbar när beslutet började. Journalen skiljer faktisk infångning från historisk rekonstruktion och binder underlaget till strategiversion, ordertyp och handelsfönster. Portföljproven använder samma princip med en fryst kapitalbild och beständiga reservationer.
 
 ## Teknik och ansvar
 
@@ -114,11 +152,28 @@ Koden delar ansvaret mellan [adapterregistret](ingestion/api_adapters.py), [API-
 │   ├── main.py
 │   ├── market_data.py
 │   └── api_*.py
+├── execution/
+│   ├── portfolio_book.py
+│   ├── protective_bounds.py
+│   └── trading_windows.py
+├── review/
+│   ├── campaign.py
+│   ├── entry_placebo.py
+│   ├── evaluation.py
+│   ├── first_backtest.py
+│   ├── journal.py
+│   ├── onds_validation.py
+│   ├── session_drift.py
+│   └── source_timing.py
 ├── risk/
 │   ├── portfolio.py
 │   └── portfolio_stress.py
 ├── scripts/
-│   └── build_xnas_calendar_2026.py
+│   ├── build_xnas_calendar_2026.py
+│   ├── check_onds_validation.py
+│   ├── inventory_first_backtest.py
+│   ├── replay_first_backtest.py
+│   └── run_onds_validation.py
 ├── sql/
 │   ├── 001_create_prices.sql
 │   ├── 002_api_provenance.sql
@@ -126,6 +181,9 @@ Koden delar ansvaret mellan [adapterregistret](ingestion/api_adapters.py), [API-
 │   ├── 004_request_provenance.sql
 │   └── 005_exact_price_precision.sql
 ├── strategies/
+│   ├── decision_timing.py
+│   ├── research_signals.py
+│   ├── session_drift.py
 │   └── split_basis.py
 └── tests/
     ├── fixtures/
@@ -139,6 +197,20 @@ Körkonfiguration, nycklar, databaser och säkerhetskopior hanteras lokalt. Migr
 
 ## Tester och verifiering
 
+**Senaste kontroll av kodurvalet · 13 december 2026**
+148 av 148 tester passerade i 17 moduler. Körningen använde Python 3.13, temporär PostgreSQL 18.6, skrivskyddad kod och nätlösa Docker-containrar. En lokal HTTPS-fixtur fick ett tillfälligt certifikat. Inga kontonycklar eller privata profiler behövdes.
+
+För ett mindre urval från repots rot i en isolerad Linux-container med [Python-beroendena](ingestion/requirements.txt) installerade kan du köra
+
+```bash
+PYTHONPATH=.:ingestion:tests:scripts python -B -m unittest \
+  test_portfolio_book test_entry_placebo test_evaluation test_session_drift
+```
+
+Databastesterna kräver en separat, märkt testdatabas. TLS-testerna kräver lokala testcertifikat. Privata experimentplaner, marknadsdata och verifieringsmiljön ingår inte i repot. Skripten för historisk återspelning behöver egna granskade indata. Kör aldrig databastester mot drift.
+
+### Tidigare och utökade prov
+
 | Körning | Omfattning och resultat |
 | --- | --- |
 | Fryst API-version, 21 november | **966 av 966** testmetoder i isolerad Docker med tillfällig PostgreSQL och lokal TLS. Noll fel, överhoppade tester och varningar. Samtliga 135 arkiverade begäranden kunde granskas med samma hash efter återställning. |
@@ -148,6 +220,8 @@ Körkonfiguration, nycklar, databaser och säkerhetskopior hanteras lokalt. Migr
 | Isolerad driftsättningsgranskning, 11 december | **117 av 117** för bland annat migrering på arkivkopia, lokal HTTPS, bevarade äldre rader, databasroller och återspelning. |
 | Forskningskedja och flerårig datagrund, 12 december | **218 av 218** efter omstartsprovet med journal och läskvitto. Den bredare regressionen med historik, överlappande batcher och atomisk inläsning gav **299 av 299**. En efterföljande isolerad ETF-kontraktskontroll gav **20 av 20**. |
 | Senast publicerade beräkningsmoduler, 12 december | **16 av 16** för kapitaltilldelning, portföljstress och splitjustering från den granskade Git-versionen i skrivskyddad Docker utan nätverk. |
+| Belastning av arkivet | 100 200 syntetiska revisioner i 1 002 batcher. Den avgränsade läsningen gav 759 priser. För stora läsningar stoppades. |
+| Utökad lokal forskningsmiljö, 13 december | **320 av 320** inklusive syntetiska auktionsfall. Körningen omfattade även privata forskningsunderlag. Verkliga auktionsvärden kräver separat kontroll. |
 
 Testantalen gäller olika kodversioner och urval. Den breda API-regressionen använder isolerad databas och syntetisk TLS. De verkliga kontoproven redovisas separat som observationer av avgränsade instrument och datum. [API-skydd och verifieringsgränser](docs/API-SKYDD.md) · [Testfixturer](tests/fixtures/README.md)
 
@@ -159,7 +233,7 @@ En gemensam beslutskärna ska på sikt kunna användas vid historisk utvärderin
 
 ## Plan framåt
 
-1. **Verifiera källorna och hela uppvärmningen.** Bekräfta historiska instrumentidentiteter, rå prisbas, bolagshändelser och lagringsrätt. Slutför det separata verkliga splitprovet och lås sedan ett reproducerbart urval på samma historiska underlag för alla kandidater.
+1. **Verifiera källorna och hela uppvärmningen.** Stäm av de tolv återstående auktionerna och de två avvikande dagslägsta mot oberoende underlag. Bekräfta historiska instrumentidentiteter, rå prisbas, bolagshändelser och lagringsrätt. Slutför det separata verkliga splitprovet och lås sedan ett reproducerbart urval på samma historiska underlag för alla kandidater.
 2. **Förbered och genomför den orderfria synlighetsmätningen.** Slutför driftinförandet av den granskade inläsningen och begäransproveniensen. Verifiera att schemaläggare, arkiv och journal håller ihop även efter omstart. Samla därefter de tio verkliga läskvittona enligt januariplanen.
 3. **Bygg en komplett flerårig datamängd.** Fyll de låsta fönstren för instrument och referenser. Kontrollera återspelning, bolagshändelser och prestanda med verklig historik innan backtestgrunden slutgranskas.
 4. **Pröva strategier i en ny, orörd tidsperiod.** Lås hypoteser, urval, kostnads- och likviditetsantaganden samt riskkrav före utfallsberäkningen. Jämför med enkla baslinjer och nollposition, och behåll alla planerade beslut i nämnaren.
