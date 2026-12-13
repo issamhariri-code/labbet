@@ -14,6 +14,7 @@ from api_history import (
     read_price_group_as_of,
 )
 from api_storage import MAX_ROWS, _RUN_COLUMNS, _digest, _metadata
+from psycopg.pq import TransactionStatus
 from psycopg.rows import tuple_row
 
 
@@ -178,6 +179,23 @@ def read_price_group_selection(connection, *, streams, cutoff):
     return _receipt(frozen, prices)
 
 
+
+def capture_visible_price_selection(connection, *, streams):
+    """Bind the exact archive visible when a decision read starts.
+
+    The first SELECT pins a fresh PostgreSQL snapshot and records its
+    statement start as the inclusive receipt cutoff. A later historical read
+    at that timestamp is a reconstruction. Replay uses the returned receipt.
+    """
+    if connection.info.transaction_status != TransactionStatus.IDLE:
+        raise ApiFailure("decision_capture_connection_busy")
+    with connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        with connection.cursor(row_factory=tuple_row) as cursor:
+            cursor.execute("SELECT statement_timestamp(), pg_current_snapshot()")
+            cutoff, _ = cursor.fetchone()
+        return read_price_group_selection(connection, streams=streams, cutoff=cutoff)
+
 def _decode(raw, expected_hash):
     if (type(raw) is not bytes or not 0 < len(raw) <= MAX_SELECTION_RECEIPT_BYTES
             or type(expected_hash) is not str or not _HASH.fullmatch(expected_hash)
@@ -286,7 +304,7 @@ def _read_exact_prices(connection, document, streams, cutoff):
                     raise ApiFailure("historical_read_limit")
                 if index == -2 or type(index) is not int or index in audited or not 0 <= index < len(keys):
                     _failure("historical_selection_replay_mismatch")
-                run, revisions, proof_hash = _read_run(packet[1:])
+                run, revisions, proof_hash, request_document = _read_run(packet[1:])
                 key = keys[index]
                 entry = expected[key]
                 if ((run.source_id, run.instrument_id, run.contract_hash, run.request_id) != key
@@ -296,7 +314,7 @@ def _read_exact_prices(connection, document, streams, cutoff):
                 if any(day not in rows or rows[day].content_hash != row_hash
                        for day, row_hash in entry["rows"].items()):
                     _failure("historical_selection_replay_mismatch")
-                audited[index] = (run, rows, proof_hash)
+                audited[index] = (run, rows, proof_hash, request_document)
     if len(audited) != len(keys):
         _failure("historical_selection_replay_mismatch")
 
@@ -307,13 +325,13 @@ def _read_exact_prices(connection, document, streams, cutoff):
         for price_doc in stream_doc["prices"]:
             key = (stream.source_id, stream.instrument_id, stream_doc["contract_hash"],
                    price_doc["request_id"])
-            run, rows, proof_hash = audited[run_indexes[key]]
+            run, rows, proof_hash, request_document = audited[run_indexes[key]]
             revision = rows[price_doc["trade_date"]]
             prices.append(HistoricalPrice(
                 revision.trade_date, run.symbol, revision.open_price, revision.high_price,
                 revision.low_price, revision.close_price, revision.volume,
                 run.observed_at.astimezone(timezone.utc), run.received_at.astimezone(timezone.utc),
-                run.request_id, run.batch_hash, revision.content_hash, proof_hash))
+                run.request_id, run.batch_hash, revision.content_hash, proof_hash, request_document))
         selected.append(HistoricalPrices(stream.source_id, stream.instrument_id,
                                          stream_doc["contract_hash"], cutoff, tuple(prices)))
     return tuple(selected)
