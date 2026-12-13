@@ -38,6 +38,25 @@ def read_daily_values(data, contract, listing, sessions, *, adjustment):
     expected = dict(symbol=contract.symbol, interval="1day", currency=contract.currency,
                     exchange_timezone=contract.timezone, exchange="NASDAQ",
                     mic_code=listing.segment_mic, type="Common Stock")
+    return _validated_daily_values(data, contract, sessions, adjustment, expected)
+
+
+def read_reference_etf(data, contract, sessions):
+    """Audit only. No account access, ingestion binding or authorization to persist."""
+    require_daily_success(data)
+    if (type(contract) is not DailyContract or contract.symbol not in ("SPY", "IWM")
+            or contract.instrument_id != "ARCX:" + contract.symbol or contract.exchange != "ARCX"
+            or contract.currency != "USD" or contract.timezone != MARKET_ZONE
+            or contract.price_basis != "raw" or not sessions
+            or sessions != tuple(day for day, _ in contract.sessions)
+            or len(sessions) != contract.minimum_sessions or len(sessions) > min(5000, contract.max_rows)):
+        raise ApiFailure("source_contract_mismatch")
+    expected = dict(symbol=contract.symbol, interval="1day", currency="USD",
+                    exchange_timezone=MARKET_ZONE, exchange="NYSE", mic_code="ARCX", type="ETF")
+    return _validated_daily_values(data, contract, sessions, "none", expected)
+
+
+def _validated_daily_values(data, contract, sessions, adjustment, expected):
     meta = data.get("meta")
     if type(meta) is not dict or any(meta.get(key) != value for key, value in expected.items()):
         raise ApiFailure("source_metadata_mismatch")
