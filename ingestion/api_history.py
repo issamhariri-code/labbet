@@ -1,5 +1,5 @@
 """Audited daily prices available by a UTC reception cutoff in one archive snapshot."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from itertools import groupby
@@ -36,6 +36,7 @@ class HistoricalPrice:
     batch_hash: str
     content_hash: str
     provenance_hash: str
+    request_document: str = field(default="", repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,14 +113,14 @@ def _read_run(packet):
         _StoredRevision(*values) for values in zip(*columns, strict=True)
     ]
     _verify_stored_run(run, revisions, provenance)
-    return run, revisions, documents[1]
+    return run, revisions, documents[1], documents[3]
 
 
 def _select_prices(cursor, days):
     observations = {}
     winners = {}
     for packet in cursor:
-        run, revisions, proof_hash = _read_run(packet)
+        run, revisions, proof_hash, request_document = _read_run(packet)
         observed = run.observed_at.astimezone(timezone.utc)
         received = run.received_at.astimezone(timezone.utc)
         for revision in revisions:
@@ -143,7 +144,7 @@ def _select_prices(cursor, days):
             winners[day] = HistoricalPrice(
                 day, run.symbol, revision.open_price, revision.high_price, revision.low_price,
                 revision.close_price, revision.volume, observed, received, run.request_id,
-                run.batch_hash, revision.content_hash, proof_hash,
+                run.batch_hash, revision.content_hash, proof_hash, request_document,
             )
     if len(winners) != len(days):
         raise ApiFailure("historical_sessions_missing")
