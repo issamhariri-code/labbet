@@ -12,7 +12,7 @@ class PlaceboTests(TestCase):
         possibilities = sorted(sum(p) for p in combinations(nets, 2))
         self.assertEqual(possibilities, [-1, 1, 4, 5, 8, 10])
         self.assertEqual(Decimal(result["uniform_expected_total_usd"]), sum(possibilities) / 6)
-        self.assertEqual(result["buy_days"], 3)
+        self.assertEqual(result["buy_days"], 2)
         self.assertEqual(result["candidate_total_usd"], "5")
         self.assertEqual(Decimal(result["candidate_minus_expected_usd"]), Decimal("0.5"))
         self.assertEqual(sum(result["control_counts"].values()), DRAWS)
