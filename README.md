@@ -4,13 +4,21 @@
 
 **Linux · Docker · Python · PostgreSQL · SQLite**
 
-Lärandeprojekt under aktiv utveckling · Uppdaterat 13 december 2026
+Lärandeprojekt under aktiv utveckling · Uppdaterat 20 december 2026
 
 [Status](#status-och-fokus) · [Datakvalitet](#datakvalitet) · [Milstolpar](#milstolpar) · [Backtesting](#backtesting-i-dagsläget) · [Teknik](#teknik-och-ansvar) · [Projektstruktur](#projektstruktur) · [Verifiering](#tester-och-verifiering) · [Vision](#vision-och-principer) · [Nästa steg](#plan-framåt)
 
 ---
 
-Ett långsiktigt lärande- och utvecklingsprojekt inom **Linux, Docker, Python och PostgreSQL**. Målet är att bygga en tradingbot med tillförlitliga marknadsdata, begripliga beslutsregler, spårbara resultat och oberoende riskkontroll. Jag skriver normalt koden för hand för att förstå hur delarna fungerar. AI-stöd används för arkitektur, avgränsad implementation, granskning och verifiering.
+Ett långsiktigt lärande- och utvecklingsprojekt inom **Linux, Docker, Python och PostgreSQL**. Målet är att bygga en tradingbot med tillförlitliga marknadsdata, begripliga beslutsregler, spårbara resultat och oberoende riskkontroll.
+
+## Mitt arbetssätt · DevOps och AI i praktiken
+
+Jag utvecklar projektet tillsammans med AI-agenter och tar en aktiv roll i kodgranskning, arbetsflöde och verifiering. Jag läser koden och granskar ändringar och filer inför publicering, med särskild uppmärksamhet på säkerhet och vad som faktiskt ska ingå i GitHub.
+
+Från och med 20 december 2026 startar jag själv avgränsade körprov via skript, läser loggarna och granskar om resultaten stämmer med det vi avsåg att testa. Jag arbetar också med automatiserade tester i GitHub Actions: jag följer körningarna, läser loggarna och granskar resultatet tillsammans med testernas omfattning. Det ger mig praktisk erfarenhet av CI, felsökning och ett noggrant utvecklingsflöde i min roll som DevOps Engineer.
+
+AI-agenterna hjälper till med arkitektur, implementation och granskning. Jag ansvarar för att förstå och bedöma arbetet, hantera Git-publiceringen och avgöra nästa steg. En grön körning är ett underlag för granskning, och visar bara det som testerna faktiskt omfattar.
 
 ## Status och fokus
 
@@ -21,7 +29,7 @@ Ett långsiktigt lärande- och utvecklingsprojekt inom **Linux, Docker, Python o
 
 | Arbetsområde | Status | Vad återstår för godkännande? |
 | --- | --- | --- |
-| 1 · Femårshistorik | 🟡 Delvis verifierad | Säkerställ instrumentidentitet, lagringsrätt och gemensam täckning för 253 uppvärmningsdagar och 1 254 utvärderingsdagar per serie. |
+| 1 · Femårshistorik | 🟡 Delvis verifierad | Datumtäckning observerad för åtta serier; säkerställ prisfältens kvalitet, instrumentidentitet, lagringsrätt och ett gemensamt beständigt arkiv. |
 | 2 · Priser och bolagshändelser | 🔎 Pågår | Kontrollera återstående auktioner, två avvikande dagslägsta, volymdefinitioner och händelseregistrens fullständighet. |
 | 3 · Belastning | 🟡 Avgränsat prov godkänt | Upprepa med verklig historik under samtidig läsning och inläsning. Mät svarstider och resursbehov. |
 | 4 · Tillgänglighet vid beslut | ⚪ Planerad | Observera tio förregistrerade beslut 13–27 januari 2027 efter driftgranskning. |
@@ -44,6 +52,8 @@ flowchart TD
 [Handelsfönster](execution/trading_windows.py) avgör när en simulering får börja. [Portföljboken](execution/portfolio_book.py) håller ihop reservationerna när flera förslag konkurrerar om samma pengar. [Utvärderingen](review/evaluation.py) behåller även dagar med saknade data eller riskavslag. Diagrammet sammanfattar de delar som prövats i isolering.
 
 ## Datakvalitet
+
+Den 20 december körde jag ett avgränsat femårsprov med Twelve Data: åtta serier hade vardera **1 507 av 1 507 kalenderdatum**, inklusive 253 uppvärmningssessioner. Provet sparade datumtäckning och svarshash, men inga råa prisrader. Det visar därför inte prisfältens kvalitet, historisk tillgänglighet vid beslut eller instrumentens kontinuitet. MRVL och MNST är fortsatt parkerade. TEAM spärras över bolagsbytet tills leverantörens historiska identitetsbindning har styrkts.
 
 Det första minnesprovet omfattade åtta serier och 2 024 dagsrader. Ett instrument med oklar kontinuitet över ett bolagsbyte hålls separat. Jämförelsen mellan Twelve Data och Alpaca SIP omfattar därför **fem aktier och två börshandlade fonder** under 10 december 2020–10 december 2021.
 
@@ -90,6 +100,8 @@ Alpha Vantage → Python → PostgreSQL → separat SQL-läsning
 | 13 december 2026 · källgranskning | Sju serier jämfördes fält för fält. Avvikande dagspriser följdes upp mot enskilda avslut. Handelsplats och handelsvillkor kontrollerades separat. |
 | 13 december 2026 · bolagshändelser | Utdelningsvillkor stämdes av mot emittentunderlag. Historiska instrumentbyten och perioder utan rapporterade händelser kräver egna bevis. |
 | 13 december 2026 · kod och test | Beslutstid, portföljbok, tidskontroller, efterhandsprov och testfall granskades i en separat kopia utan privat körkonfiguration. |
+| 20 december 2026 · GitHub Actions | Ett avgränsat testurval för Twelve Data-kontraktet och femårstäckning kördes med syntetiska data. Jag granskade körningen och rapporterade 26 godkända tester. |
+| 20 december 2026 · femårstäckning | Jag startade femårsprovet manuellt. Åtta serier hade vardera 1 507 av 1 507 förväntade datum; prisfält och historisk identitet återstår att verifiera. |
 
 ## Backtesting i dagsläget
 
@@ -197,6 +209,10 @@ Körkonfiguration, nycklar, databaser och säkerhetskopior hanteras lokalt. Migr
 
 ## Tester och verifiering
 
+**GitHub Actions · 20 december 2026**
+
+Jag rapporterade 26 godkända tester för det avgränsade Twelve Data-urvalet på arbetsgrenen. Testerna använder syntetiska data och verifierar inte hela Docker-starten, leverantörskontot eller verkliga API-svar. Arbetsflödet är en CI-pilot; det är inte en fullständig verifiering av projektet eller en driftsättningspipeline.
+
 **Senaste kontroll av kodurvalet · 13 december 2026**
 148 av 148 tester passerade i 17 moduler. Körningen använde Python 3.13, temporär PostgreSQL 18.6, skrivskyddad kod och nätlösa Docker-containrar. En lokal HTTPS-fixtur fick ett tillfälligt certifikat. Inga kontonycklar eller privata profiler behövdes.
 
@@ -233,7 +249,7 @@ En gemensam beslutskärna ska på sikt kunna användas vid historisk utvärderin
 
 ## Plan framåt
 
-1. **Verifiera källorna och hela uppvärmningen.** Stäm av de tolv återstående auktionerna och de två avvikande dagslägsta mot oberoende underlag. Bekräfta historiska instrumentidentiteter, rå prisbas, bolagshändelser och lagringsrätt. Slutför det separata verkliga splitprovet och lås sedan ett reproducerbart urval på samma historiska underlag för alla kandidater.
+1. **Verifiera källorna och hela uppvärmningen.** Utforma först ett privat, tidsbundet minnesprov för ONDS dagspriser mot Alpaca SIP med låsta datum, justeringsbasis, paginering, rättigheter och kvot före eventuell hämtning. Stäm även av de tolv återstående auktionerna och de två avvikande dagslägsta mot oberoende underlag. Bekräfta historiska instrumentidentiteter, rå prisbas, bolagshändelser och lagringsrätt. Slutför det separata verkliga splitprovet och lås sedan ett reproducerbart urval på samma historiska underlag för alla kandidater.
 2. **Förbered och genomför den orderfria synlighetsmätningen.** Slutför driftinförandet av den granskade inläsningen och begäransproveniensen. Verifiera att schemaläggare, arkiv och journal håller ihop även efter omstart. Samla därefter de tio verkliga läskvittona enligt januariplanen.
 3. **Bygg en komplett flerårig datamängd.** Fyll de låsta fönstren för instrument och referenser. Kontrollera återspelning, bolagshändelser och prestanda med verklig historik innan backtestgrunden slutgranskas.
 4. **Pröva strategier i en ny, orörd tidsperiod.** Lås hypoteser, urval, kostnads- och likviditetsantaganden samt riskkrav före utfallsberäkningen. Jämför med enkla baslinjer och nollposition, och behåll alla planerade beslut i nämnaren.
