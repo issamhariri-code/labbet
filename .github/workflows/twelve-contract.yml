@@ -20,5 +20,5 @@ jobs:
         run: python -m pip install -r ingestion/requirements.txt
       - name: Test synthetic Twelve Data contract
         env:
-          PYTHONPATH: .:ingestion:tests:scripts
-        run: python -B -m unittest -v test_twelve_daily_contract
+          PYTHONPATH: .:ingestion:tests:scripts:review
+        run: python -B -m unittest -v test_twelve_daily_contract test_five_year_coverage
