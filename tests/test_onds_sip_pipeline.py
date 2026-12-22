@@ -30,6 +30,15 @@ class PipelineTests(unittest.TestCase):
         result = compare_observations(days, self.twelve, lambda _: self.sip, 1)
         self.assertEqual(result["fields"]["open"]["equal"], 2)
 
+    def test_diagnostic_reports_delta_without_source_prices(self):
+        self.sip["bars"][0]["c"] = 12
+        result = compare_observations(self.days, self.twelve, lambda _: self.sip,
+                                      1, diagnostic=True)
+        self.assertEqual(result["summary"]["sessions"], 1)
+        self.assertEqual(result["deviations"], [{"date": "2021-01-04",
+            "field": "close", "sip_minus_twelve_usd": "1",
+            "absolute_difference_usd": "1"}])
+
     def test_incomplete_sip_is_rejected(self):
         self.sip["bars"] = []
         with self.assertRaises(ValueError):
