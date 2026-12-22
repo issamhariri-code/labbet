@@ -24,4 +24,6 @@ jobs:
       - name: Run synthetic tests
         env:
           PYTHONPATH: .:ingestion:scripts
-        run: python3 -B -m unittest discover -s tests -p 'test_onds_sip_*.py' -v
+        run: |
+          python3 -B -m unittest discover -s tests -p 'test_onds_sip_*.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_research_signals.py' -v
