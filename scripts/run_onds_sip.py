@@ -18,6 +18,7 @@ from api_profiles import ProfileError
 from api_state import StateRejected
 from review.evaluation import history_horizon
 from review.onds_sip_access import require_access
+from review.onds_sip_diagnostic import bind_baseline
 from review.onds_sip_pages import decode_page
 from review.onds_sip_pipeline import compare_observations
 
@@ -90,6 +91,11 @@ def credentials():
 
 def run():
     os.umask(0o077)
+    diagnostic = os.environ.get("LABBET_ONDS_DIAGNOSTIC") == "1"
+    baseline = None
+    if diagnostic:
+        baseline = bind_baseline((ROOT / "baseline.json").read_bytes(),
+                                  os.environ.get("LABBET_ONDS_BASELINE_SHA256", ""))
     today = datetime.now(timezone.utc).date()
     review = json.loads((ROOT / "access.json").read_text())
     max_requests = require_access(review, today)
@@ -150,8 +156,18 @@ def run():
                 body = sip_read("/v2/stocks/ONDS/bars?" + urlencode(params), key, secret)
                 entry["sip_hashes"].append(sha256(body).hexdigest())
                 return decode_page(body)
-            entry["result"] = compare_observations(horizon.sessions, twelve, fetch, max_requests)
+            entry["result"] = compare_observations(horizon.sessions, twelve, fetch, max_requests,
+                                                   diagnostic=diagnostic)
             entry["status"] = "observed"
+            if diagnostic:
+                same = (entry["twelve"].get("response_sha256") ==
+                        baseline["twelve"]["response_sha256"] and
+                        entry["sip_hashes"] == baseline["sip_hashes"])
+                entry["baseline_same_response_hashes"] = same
+                entry["baseline_sha256"] = os.environ["LABBET_ONDS_BASELINE_SHA256"]
+                entry["status"] = ("diagnosed" if same else "diagnosed_new_observation")
+                if entry["result"]["status"] != "diagnosed":
+                    entry["status"] = "diagnostic_limit_exceeded"
         except Exception:
             entry["status"] = "stopped_requires_review"
         with (ROOT / "result.json").open("x") as handle:
@@ -160,7 +176,7 @@ def run():
             os.fsync(handle.fileno())
         sync_directory(ROOT)
         print(json.dumps(entry, sort_keys=True))
-        return 0 if entry["status"] == "observed" else 1
+        return 0 if entry["status"] in ("observed", "diagnosed", "diagnosed_new_observation") else 1
 
 
 if __name__ == "__main__":
