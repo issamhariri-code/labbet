@@ -97,9 +97,11 @@ class RunnerGuards(unittest.TestCase):
         client.monotonic.return_value = 100.0
         client.wall.return_value = datetime.now(timezone.utc).timestamp()
         client.credentials.snapshot.return_value = SimpleNamespace(secret="synthetic-secret-only")
+        client.credentials.assert_active = Mock()
         profile = Mock(account_ref="twelve-personal-basic", quota_scope="twelve-personal-basic",
             endpoint="https://api.twelvedata.com/time_series", rights_review_date=self.today,
             review_due_date=self.today)
+        profile.assert_ready = Mock()
         contract = SimpleNamespace(symbol="MSFT", instrument_id="XNAS:MSFT", schema_version="us-equity-eod-raw-ohlcv-v2")
         return client, profile, contract
 
