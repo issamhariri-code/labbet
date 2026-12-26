@@ -4,7 +4,7 @@
 
 **Linux · Docker · Python · PostgreSQL · SQLite**
 
-Lärandeprojekt under aktiv utveckling · Uppdaterat 20 december 2026
+Lärandeprojekt under aktiv utveckling · Uppdaterat 26 december 2026
 
 [Status](#status-och-fokus) · [Datakvalitet](#datakvalitet) · [Milstolpar](#milstolpar) · [Backtesting](#backtesting-i-dagsläget) · [Teknik](#teknik-och-ansvar) · [Projektstruktur](#projektstruktur) · [Verifiering](#tester-och-verifiering) · [Vision](#vision-och-principer) · [Nästa steg](#plan-framåt)
 
@@ -16,13 +16,17 @@ Ett långsiktigt lärande- och utvecklingsprojekt inom **Linux, Docker, Python o
 
 Jag utvecklar projektet tillsammans med AI-agenter och tar en aktiv roll i kodgranskning, arbetsflöde och verifiering. Jag läser koden och granskar ändringar och filer inför publicering, med särskild uppmärksamhet på säkerhet och vad som faktiskt ska ingå i GitHub.
 
-Från och med 20 december 2026 startar jag själv avgränsade körprov via skript, läser loggarna och granskar om resultaten stämmer med det vi avsåg att testa. Jag arbetar också med automatiserade tester i GitHub Actions: jag följer körningarna, läser loggarna och granskar resultatet tillsammans med testernas omfattning. Det ger mig praktisk erfarenhet av CI, felsökning och ett noggrant utvecklingsflöde i min roll som DevOps Engineer.
+Från och med 20 december 2026 startar jag själv avgränsade körprov via skript, läser loggarna och granskar om resultaten stämmer med det vi avsåg att testa. Jag arbetar också med automatiserade tester i GitHub Actions: jag följer körningarna, läser loggarna och granskar resultatet tillsammans med testernas omfattning.
+
+Jag kör även relevanta tester lokalt i Docker. För att göra det enklare sparar jag Docker-kommandon i bash-skript och anpassar dem efter de testfiler jag arbetar med. Testerna körs mot filerna i den gren som är aktiv i min projektmapp. Det ger mig praktisk erfarenhet av CI, felsökning och ett noggrant utvecklingsflöde i min roll som DevOps Engineer.
 
 AI-agenterna hjälper till med arkitektur, implementation och granskning. Jag ansvarar för att förstå och bedöma arbetet, hantera Git-publiceringen och avgöra nästa steg. En grön körning är ett underlag för granskning, och visar bara det som testerna faktiskt omfattar.
 
 ## Status och fokus
 
-**Punkt 2 av 4 pågår.** Vi granskar prisbas, volym och bolagshändelser inför ett flerårigt backtest. Koden kan återspela ett beslut från de prisrevisioner som var synliga vid läsningen. För historik som hämtats i efterhand saknas ofta bevis för när uppgifterna först gick att använda.
+**Datagrunden granskas inför ett flerårigt backtest.** Jag har genomfört ett separat referensprov för MSFT och granskat pris-, volym- och händelseunderlag. Ett begränsat användningsbeslut återstår. Samtidigt utvärderar jag Alpaca som möjlig huvudleverantör för dagsdata; kontrakt, rättigheter och datatillgänglighet behöver avgränsas innan en ny datakedja byggs.
+
+Koden kan återspela ett beslut från de prisrevisioner som var synliga vid läsningen. För historik som hämtats i efterhand saknas ofta bevis för när uppgifterna först gick att använda.
 
 > [!IMPORTANT]
 > Projektet är orderfritt. Resultaten nedan gäller datakvalitet, simulerade beslut och avgränsade tester. Ingen strategi har kvalificerat sig för paper trading.
@@ -30,7 +34,7 @@ AI-agenterna hjälper till med arkitektur, implementation och granskning. Jag an
 | Arbetsområde | Status | Vad återstår för godkännande? |
 | --- | --- | --- |
 | 1 · Femårshistorik | 🟡 Delvis verifierad | Datumtäckning observerad för åtta serier; säkerställ prisfältens kvalitet, instrumentidentitet, lagringsrätt och ett gemensamt beständigt arkiv. |
-| 2 · Priser och bolagshändelser | 🔎 Pågår | Kontrollera återstående auktioner, två avvikande dagslägsta, volymdefinitioner och händelseregistrens fullständighet. |
+| 2 · Priser och bolagshändelser | 🔎 Pågår | Ta ställning till MSFT-provets begränsade användning och hantera öppna frågor om prisbas, volymdefinitioner och händelseregistrens fullständighet. |
 | 3 · Belastning | 🟡 Avgränsat prov godkänt | Upprepa med verklig historik under samtidig läsning och inläsning. Mät svarstider och resursbehov. |
 | 4 · Tillgänglighet vid beslut | ⚪ Planerad | Observera tio förregistrerade beslut 13–27 januari 2027 efter driftgranskning. |
 
@@ -67,6 +71,14 @@ Det första minnesprovet omfattade åtta serier och 2 024 dagsrader. Ett instrum
 
 **Varför prisdefinitionen spelar roll.** Ett konsoliderat dagsfält och primärbörsens auktionspris kan bygga på olika avslut. Därför används SIP för definierade konsoliderade mått, Twelve Data som separat dagskontroll och primärbörsen för officiella auktionsvärden. Ett saknat avslut i ett utdrag räcker inte för att avgöra om en auktion ägde rum. Osäkra värden spärras i studien och datumet ligger kvar i redovisningen.
 
+### MSFT som referensfall · 26 december 2026
+
+Jag har låst och granskat ett separat MSFT-prov med **1 507 sessioner**: 253 för uppvärmning och 1 254 för utvärdering. Provets datumföljd och OHLCV-kontrakt kontrollerades i minnet. Jag har även granskat utdelningar och jämfört ett förutbestämt urval av 50 datum mellan Twelve Data och Alpaca SIP.
+
+Av 200 jämförda prisfält var 72 exakt lika; samtliga låg inom en baspunkt relativt Twelve Data. Alla 50 volymfält skilde sig. Skillnadernas orsaker är inte fastställda och volymerna är inte verifierat jämförbara. Urvalet bevisar inte alla fem års priser, faktisk historisk prisbasis eller vilken information som var synlig vid varje tidigare beslut. Råserierna sparades inte, så provet är inte en återspelbar rådatamängd.
+
+Nästa beslut är om underlaget, med dessa begränsningar, får användas för orderfri utveckling och regressionskontroll av prisregler och indikatorer. Det är ännu inte ett godkännande för volymregler, avkastningsanalys eller paper trading. Separat undersöker jag Alpaca som möjlig huvudkälla för dagsdata. Gratisnivåns historiska SIP och realtidsdata från IEX har olika omfattning; ett framtida kontrakt måste tydliggöra feed, prisbasis, tillgänglighet och rättigheter. Betald data övervägs först när algoritm, strategi och robusta skript finns på plats.
+
 ## Milstolpar
 
 ```text
@@ -102,6 +114,7 @@ Alpha Vantage → Python → PostgreSQL → separat SQL-läsning
 | 13 december 2026 · kod och test | Beslutstid, portföljbok, tidskontroller, efterhandsprov och testfall granskades i en separat kopia utan privat körkonfiguration. |
 | 20 december 2026 · GitHub Actions | Ett avgränsat testurval för Twelve Data-kontraktet och femårstäckning kördes med syntetiska data. Jag granskade körningen och rapporterade 26 godkända tester. |
 | 20 december 2026 · femårstäckning | Jag startade femårsprovet manuellt. Åtta serier hade vardera 1 507 av 1 507 förväntade datum; prisfält och historisk identitet återstår att verifiera. |
+| 26 december 2026 · MSFT-referens | Jag körde och granskade ett separat minnesprov och en källjämförelse på 50 förvalda datum. Prisavvikelser och volymskillnader redovisas med begränsningar; beslut om användning återstår. |
 
 ## Backtesting i dagsläget
 
@@ -209,6 +222,10 @@ Körkonfiguration, nycklar, databaser och säkerhetskopior hanteras lokalt. Migr
 
 ## Tester och verifiering
 
+**MSFT-provets kodtester · 26 december 2026**
+
+Jag rapporterade 67 av 67 godkända syntetiska tester i Docker och GitHub Actions för den då aktuella MSFT-versionen. De verifierar det avgränsade kodurvalet, inte finansiell datakvalitet eller hela projektet.
+
 **GitHub Actions · 20 december 2026**
 
 Jag rapporterade 26 godkända tester för det avgränsade Twelve Data-urvalet på arbetsgrenen. Testerna använder syntetiska data och verifierar inte hela Docker-starten, leverantörskontot eller verkliga API-svar. Arbetsflödet är en CI-pilot; det är inte en fullständig verifiering av projektet eller en driftsättningspipeline.
@@ -249,7 +266,7 @@ En gemensam beslutskärna ska på sikt kunna användas vid historisk utvärderin
 
 ## Plan framåt
 
-1. **Verifiera källorna och hela uppvärmningen.** Utforma först ett privat, tidsbundet minnesprov för ONDS dagspriser mot Alpaca SIP med låsta datum, justeringsbasis, paginering, rättigheter och kvot före eventuell hämtning. Stäm även av de tolv återstående auktionerna och de två avvikande dagslägsta mot oberoende underlag. Bekräfta historiska instrumentidentiteter, rå prisbas, bolagshändelser och lagringsrätt. Slutför det separata verkliga splitprovet och lås sedan ett reproducerbart urval på samma historiska underlag för alla kandidater.
+1. **Fatta beslut om MSFT-underlaget och datakontraktet.** Ta ställning till den föreslagna orderfria användningen med dokumenterade begränsningar. Avgränsa därefter ett dagsdatakontrakt och en testplan för Alpaca som möjlig huvudkälla innan adapterkod eller nya kontoprov beställs. Bekräfta historiska instrumentidentiteter, prisbasis, bolagshändelser, tillgänglighet och lagringsrätt för respektive studie. Separata öppna käll- och splitfrågor kräver egna beslut.
 2. **Förbered och genomför den orderfria synlighetsmätningen.** Slutför driftinförandet av den granskade inläsningen och begäransproveniensen. Verifiera att schemaläggare, arkiv och journal håller ihop även efter omstart. Samla därefter de tio verkliga läskvittona enligt januariplanen.
 3. **Bygg en komplett flerårig datamängd.** Fyll de låsta fönstren för instrument och referenser. Kontrollera återspelning, bolagshändelser och prestanda med verklig historik innan backtestgrunden slutgranskas.
 4. **Pröva strategier i en ny, orörd tidsperiod.** Lås hypoteser, urval, kostnads- och likviditetsantaganden samt riskkrav före utfallsberäkningen. Jämför med enkla baslinjer och nollposition, och behåll alla planerade beslut i nämnaren.
