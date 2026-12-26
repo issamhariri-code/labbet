@@ -110,18 +110,28 @@ def regime(market):
     return "up" if trend > 0 else "down"
 
 
-def evidence(prices, market, events, coverage, at, session):
-    """Thresholds are research assumptions, never production parameters."""
-    if not set(coverage) <= CHANNELS or session < at.date():
-        raise ValueError("invalid_scope")
+def price_evidence(prices):
+    """Existing price-only rules, independent of market and event context."""
     last = prices[-1]
     prior = prices[-21:-1]
     volume = sum(row.volume for row in prior)
     spike = 20 * last.volume * 2 >= 5 * volume if volume else None
     trend = last.close > prior[0].close
     change = last.close - prior[-1].close
-    state = regime(market)
     rebound = last.close < median(row.close for row in prior) and change > 0
+    peak = max(row.high for row in prices[-253:-1]) if len(prices) >= 253 else None
+    high_setup = None if peak is None or spike is None else spike and trend and last.close * 100 >= 98 * peak
+    return dict(trend=trend, rebound=rebound, spike=spike,
+                positive_move=change > 0, H3=high_setup)
+
+
+def evidence(prices, market, events, coverage, at, session):
+    """Thresholds are research assumptions, never production parameters."""
+    if not set(coverage) <= CHANNELS or session < at.date():
+        raise ValueError("invalid_scope")
+    price = price_evidence(prices)
+    trend, rebound, spike = price["trend"], price["rebound"], price["spike"]
+    state = regime(market)
     signal = (state == "up" and trend) or (state == "range" and rebound)
     recent = [item for item in events if _utc(at) - _utc(item.published) <= timedelta(days=3)]
     news = [item for item in recent if item.kind == "news"]
@@ -130,8 +140,7 @@ def evidence(prices, market, events, coverage, at, session):
               and _utc(at) - _utc(item.published) <= timedelta(days=30)}
     macro = any(item.kind == "macro" and item.event_day == session for item in events)
     direction = sum(item.direction for item in news)
-    peak = max(row.high for row in prices[-253:-1]) if len(prices) >= 253 else None
-    high_setup = None if peak is None or spike is None else spike and trend and last.close * 100 >= 98 * peak
+    high_setup = price["H3"]
     group = "unknown"
     if "news" in coverage and spike is not None:
         group = "no_spike" if not spike else ("with_news" if news else "without_news")
@@ -140,7 +149,7 @@ def evidence(prices, market, events, coverage, at, session):
     blocked = macro if "macro" in coverage else None
     return dict(regime=state, trend=trend, rebound=rebound, spike=spike, H1=group, H2=earnings,
                 H3=high_setup, H4=cluster, H5=blocked, sentiment=direction if "news" in coverage else None,
-                baseline=signal, positive_move=change > 0, event_refs=[(e.identity, e.revision) for e in events])
+                baseline=signal, positive_move=price["positive_move"], event_refs=[(e.identity, e.revision) for e in events])
 
 
 def route(features, variant):
